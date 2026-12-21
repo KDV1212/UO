@@ -1,0 +1,1523 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Оптимальное расписание ВУЗа</title>
+
+<script src="vendor/react.min.js"></script>
+<script>if (!window.React) document.write('<script src="https://unpkg.com/react@18/umd/react.production.min.js"><\/script>');</script>
+<script src="vendor/react-dom.min.js"></script>
+<script>if (!window.ReactDOM) document.write('<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"><\/script>');</script>
+<script src="vendor/babel.min.js"></script>
+<script>if (!window.Babel) document.write('<script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"><\/script>');</script>
+
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0d1117; color: #e6edf3;
+         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .app { max-width: 1400px; margin: 0 auto; padding: 14px 14px 24px; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start;
+            gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 21px; }
+  .h1sub { color: #8b949e; font-weight: 400; font-size: 13px; }
+  .subtitle { color: #8b949e; font-size: 12px; margin-top: 2px; }
+  .header-right { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 5px; flex-wrap: wrap; }
+  .tab { background: #21262d; border: 1px solid #30363d; color: #8b949e;
+         padding: 6px 12px; border-radius: 16px; font-size: 12px; cursor: pointer; }
+  .tab:hover { color: #e6edf3; }
+  .tab.active { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .card h3 { margin: 0 0 8px; font-size: 14px; }
+  .btn { padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; border: none; }
+  .btn.primary { background: #238636; color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #2ea043; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .act-btn { background: #21262d; border: 1px solid #30363d; color: #c9d1d9;
+             padding: 5px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
+             display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+  .act-btn:hover { background: #30363d; color: #e6edf3; }
+  .act-btn.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+  .act-btn.danger { color: #ff7b72; border-color: #6e2424; }
+  .act-btn.danger:hover { background: #3d1f1f; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #8b949e; }
+  .field input, .field select, .field textarea { background: #0d1117; border: 1px solid #30363d;
+                                                 color: #e6edf3; padding: 7px 9px; border-radius: 6px; font-size: 13px; }
+  .field input[type="checkbox"] { width: auto; padding: 0; }
+  .days-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .day-chip { display: inline-flex; align-items: center; gap: 4px; background: #0d1117;
+              border: 1px solid #30363d; padding: 4px 8px; border-radius: 6px; font-size: 12px;
+              color: #c9d1d9; cursor: pointer; user-select: none; }
+  .day-chip input { margin: 0; accent-color: #1f6feb; }
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .stat { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 10px; }
+  .stat .val { font-size: 20px; font-weight: 700; }
+  .stat .lbl { font-size: 11px; color: #8b949e; margin-top: 2px; }
+  .stat.ok .val { color: #56d364; }
+  .stat.warn .val { color: #e3b341; }
+  .stat.bad .val { color: #ff7b72; }
+  .controls-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .tt-wrap { overflow-x: auto; background: #0d1117; border: 1px solid #30363d; border-radius: 10px; }
+  .tt-table { border-collapse: collapse; width: 100%; min-width: 760px; table-layout: fixed; }
+  .tt-table th, .tt-table td { border: 1px solid #21262d; padding: 4px; vertical-align: top; }
+  .tt-th-day { background: #161b22; color: #e6edf3; font-size: 12px; padding: 7px 4px; text-align: center; }
+  .tt-th-slot { background: #161b22; color: #8b949e; font-size: 11px; width: 86px; text-align: center; line-height: 1.3; }
+  .tt-cell { min-height: 68px; height: 68px; background: #0d1117; cursor: pointer; position: relative; }
+  .tt-cell:hover { background: #111820; }
+  .tt-cell.empty-target { outline: 1px dashed #58a6ff; background: #132033; }
+  .session-card { background: #161b22; border: 1px solid #30363d; border-left: 3px solid #58a6ff;
+                  border-radius: 5px; padding: 4px 6px; margin-bottom: 3px; font-size: 11px;
+                  cursor: pointer; line-height: 1.25; position: relative; }
+  .session-card:hover { background: #1f2937; }
+  .session-card.selected { outline: 2px solid #58a6ff; background: #1f2937; }
+  .session-card.lecture { border-left-color: #1f6feb; }
+  .session-card.seminar { border-left-color: #2ea043; }
+  .session-card.conflict { border-color: #f85149; background: #3d1f1f; }
+  .session-card.unplaced { border-left-color: #f85149; opacity: 0.8; }
+  .sc-title { font-weight: 700; color: #e6edf3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sc-sub { color: #8b949e; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { display: inline-block; font-size: 9px; padding: 0 4px; border-radius: 4px;
+           font-weight: 700; margin-right: 3px; vertical-align: middle; }
+  .badge-lec { background: #1f6feb33; color: #79c0ff; border: 1px solid #1f6feb; }
+  .badge-sem { background: #23863633; color: #56d364; border: 1px solid #2ea043; }
+  .badge-w1 { background: #4a2c07; color: #e3b341; border: 1px solid #d29922; }
+  .badge-w2 { background: #1f2937; color: #9ecbff; border: 1px solid #388bfd; }
+  .badge-week { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; }
+  .item-list { display: flex; flex-direction: column; gap: 8px; }
+  .item-card { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 10px; }
+  .item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .item-title { font-weight: 700; font-size: 13px; }
+  .item-meta { font-size: 11px; color: #8b949e; line-height: 1.45; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+  .progress-wrap { height: 10px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; overflow: hidden; margin: 8px 0; }
+  .progress-fill { height: 100%; background: #1f6feb; transition: width 0.15s; }
+  .warn-box { background: #2d2a1f; border: 1px solid #d29922; color: #f0d58a; padding: 8px 10px; border-radius: 8px; font-size: 12px; margin-bottom: 10px; }
+  .error-box { background: #3d1f1f; border: 1px solid #f85149; color: #ffa198; padding: 8px 10px; border-radius: 8px; font-size: 12px; margin-bottom: 10px; }
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex;
+              align-items: center; justify-content: center; padding: 16px; z-index: 200; }
+  .modal { background: #161b22; border: 1px solid #30363d; border-radius: 12px; max-width: 520px; width: 100%; }
+  .modal-header { padding: 14px 18px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; }
+  .modal-header h2 { margin: 0; font-size: 17px; }
+  .modal-body { padding: 16px 18px; font-size: 13px; line-height: 1.55; }
+  .modal-close { background: none; border: none; color: #8b949e; font-size: 24px; cursor: pointer; }
+  .muted { color: #6e7681; font-size: 12px; }
+  .author-credit { margin-top: 20px; padding: 10px 4px 2px; border-top: 1px solid #21262d;
+                   text-align: center; font-size: 11px; color: #6e7681; }
+  @media print {
+    .no-print { display: none !important; }
+    body { background: #fff; color: #000; }
+    .tt-wrap, .card { border-color: #999; background: #fff; }
+    .tt-table th, .tt-table td { border-color: #bbb; }
+    .tt-th-day, .tt-th-slot { background: #eee; color: #000; }
+    .session-card { background: #fff; color: #000; border-color: #999; }
+    .sc-title, .sc-sub { color: #000; }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo } = React;
+
+/* ============================================================
+   КОНСТАНТЫ И УТИЛИТЫ
+   ============================================================ */
+const DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+const SLOTS = [
+  { id: 0, label: "1 пара", time: "09:00–10:30" },
+  { id: 1, label: "2 пара", time: "10:40–12:10" },
+  { id: 2, label: "3 пара", time: "12:40–14:10" },
+  { id: 3, label: "4 пара", time: "14:20–15:50" },
+  { id: 4, label: "5 пара", time: "16:00–17:30" },
+  { id: 5, label: "6 пара", time: "17:40–19:10" }
+];
+
+function uid(prefix = "id") {
+  return prefix + "_" + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+}
+
+/* ============================================================
+   ДЕМО-КОНФИГУРАЦИЯ
+   ============================================================ */
+function buildDefaultConfig() {
+  const g1 = { id: "g1", name: "Ю-11", allowedDays: [true, true, true, true, true, false], maxPerDay: 4 };
+  const g2 = { id: "g2", name: "Ю-12", allowedDays: [true, true, true, true, true, false], maxPerDay: 4 };
+  const g3 = { id: "g3", name: "Э-21", allowedDays: [true, true, true, true, false, true], maxPerDay: 3 };
+
+  const t1 = { id: "t1", name: "Иванов И.И.", allowedDays: [true, false, true, false, true, false], slotStart: 0, slotEnd: 3 };
+  const t2 = { id: "t2", name: "Петрова Е.С.", allowedDays: [false, true, false, true, false, false], slotStart: 1, slotEnd: 4 };
+  const t3 = { id: "t3", name: "Сидоров А.В.", allowedDays: [true, true, true, true, false, false], slotStart: 0, slotEnd: 2 };
+  const t4 = { id: "t4", name: "Козлова Н.В.", allowedDays: [false, false, true, false, true, false], slotStart: 2, slotEnd: 5 };
+  const t5 = { id: "t5", name: "Смирнов П.П.", allowedDays: [false, true, false, false, true, false], slotStart: 0, slotEnd: 4 };
+
+  const disciplines = [
+    {
+      id: "d1", groupId: "g1", name: "Теория государства и права",
+      totalLectures: 12, totalSeminars: 12,
+      lecRate: 1, lecMode: "weekly",
+      semRate: 1, semMode: "weekly",
+      lecTeacherId: "t1", semTeacherId: "t1"
+    },
+    {
+      id: "d2", groupId: "g1", name: "Гражданское право",
+      totalLectures: 10, totalSeminars: 10,
+      lecRate: 1, lecMode: "weekly",
+      semRate: 1, semMode: "weekly",
+      lecTeacherId: "t2", semTeacherId: "t2"
+    },
+    {
+      id: "d3", groupId: "g1", name: "Информационное право",
+      totalLectures: 8, totalSeminars: 8,
+      lecRate: 1, lecMode: "biweekly",
+      semRate: 1, semMode: "weekly",
+      lecTeacherId: "t4", semTeacherId: "t4"
+    },
+    {
+      id: "d4", groupId: "g2", name: "Теория государства и права",
+      totalLectures: 12, totalSeminars: 12,
+      lecRate: 1, lecMode: "weekly",
+      semRate: 1, semMode: "weekly",
+      lecTeacherId: "t1", semTeacherId: "t3"
+    },
+    {
+      id: "d5", groupId: "g2", name: "Уголовное право",
+      totalLectures: 10, totalSeminars: 10,
+      lecRate: 1, lecMode: "weekly",
+      semRate: 1, semMode: "weekly",
+      lecTeacherId: "t3", semTeacherId: "t3"
+    },
+    {
+      id: "d6", groupId: "g2", name: "История права",
+      totalLectures: 6, totalSeminars: 8,
+      lecRate: 1, lecMode: "biweekly",
+      semRate: 1, semMode: "weekly",
+      lecTeacherId: "t5", semTeacherId: "t5"
+    },
+    {
+      id: "d7", groupId: "g3", name: "Математические методы",
+      totalLectures: 12, totalSeminars: 12,
+      lecRate: 1, lecMode: "weekly",
+      semRate: 1, semMode: "weekly",
+      lecTeacherId: "t4", semTeacherId: "t5"
+    },
+    {
+      id: "d8", groupId: "g3", name: "Экономическая теория",
+      totalLectures: 8, totalSeminars: 8,
+      lecRate: 1, lecMode: "weekly",
+      semRate: 1, semMode: "biweekly",
+      lecTeacherId: "t5", semTeacherId: "t2"
+    }
+  ];
+
+  return { groups: [g1, g2, g3], teachers: [t1, t2, t3, t4, t5], disciplines };
+}
+
+/* ============================================================
+   ГЕНЕРАЦИЯ ЗАНЯТИЙ (СЕССИЙ) И ДОМЕНОВ
+   ============================================================ */
+function buildSessions(config) {
+  const groupsMap = {};
+  config.groups.forEach(g => { groupsMap[g.id] = g; });
+  const teachersMap = {};
+  config.teachers.forEach(t => { teachersMap[t.id] = t; });
+
+  const sessions = [];
+  config.disciplines.forEach(d => {
+    const g = groupsMap[d.groupId];
+    const gName = g ? g.name : "—";
+
+    if (d.lecTeacherId && d.lecMode && d.lecMode !== "none" && d.lecRate > 0) {
+      const t = teachersMap[d.lecTeacherId];
+      for (let i = 0; i < d.lecRate; i++) {
+        sessions.push({
+          id: `sess_${d.id}_L_${i}`,
+          disciplineId: d.id,
+          disciplineName: d.name,
+          groupId: d.groupId,
+          groupName: gName,
+          teacherId: d.lecTeacherId,
+          teacherName: t ? t.name : "—",
+          type: "lecture",
+          repeat: d.lecMode, // weekly | biweekly
+          totalCount: d.totalLectures
+        });
+      }
+    }
+
+    if (d.semTeacherId && d.semMode && d.semMode !== "none" && d.semRate > 0) {
+      const t = teachersMap[d.semTeacherId];
+      for (let i = 0; i < d.semRate; i++) {
+        sessions.push({
+          id: `sess_${d.id}_S_${i}`,
+          disciplineId: d.id,
+          disciplineName: d.name,
+          groupId: d.groupId,
+          groupName: gName,
+          teacherId: d.semTeacherId,
+          teacherName: t ? t.name : "—",
+          type: "seminar",
+          repeat: d.semMode,
+          totalCount: d.totalSeminars
+        });
+      }
+    }
+  });
+
+  return sessions;
+}
+
+function buildDomains(sessions, config) {
+  const groupsMap = {};
+  config.groups.forEach(g => { groupsMap[g.id] = g; });
+  const teachersMap = {};
+  config.teachers.forEach(t => { teachersMap[t.id] = t; });
+
+  const domains = {};
+  sessions.forEach(s => {
+    const g = groupsMap[s.groupId];
+    const t = teachersMap[s.teacherId];
+    const dom = [];
+    if (g && t) {
+      for (let day = 0; day < 6; day++) {
+        if (!g.allowedDays[day]) continue;
+        if (!t.allowedDays[day]) continue;
+        for (let slot = 0; slot < 6; slot++) {
+          if (slot < t.slotStart || slot > t.slotEnd) continue;
+          if (s.repeat === "weekly") {
+            dom.push({ day, slot, week: "both" });
+          } else {
+            dom.push({ day, slot, week: 0 });
+            dom.push({ day, slot, week: 1 });
+          }
+        }
+      }
+    }
+    domains[s.id] = dom;
+  });
+  return domains;
+}
+
+/* ============================================================
+   ОЦЕНКА СОСТОЯНИЯ (HARD + SOFT)
+   ============================================================ */
+function evaluateState(assignments, sessions, config) {
+  const groupsMap = {};
+  config.groups.forEach(g => { groupsMap[g.id] = g; });
+  const teachersMap = {};
+  config.teachers.forEach(t => { teachersMap[t.id] = t; });
+
+  const groupMask = {};
+  const teacherMask = {};
+  const groupDiscDay = {};
+
+  config.groups.forEach(g => {
+    groupMask[g.id] = [new Array(6).fill(0), new Array(6).fill(0)];
+    groupDiscDay[g.id] = [
+      Array.from({ length: 6 }, () => ({})),
+      Array.from({ length: 6 }, () => ({}))
+    ];
+  });
+  config.teachers.forEach(t => {
+    teacherMask[t.id] = [new Array(6).fill(0), new Array(6).fill(0)];
+  });
+
+  let hard = 0;
+  let placed = 0;
+  let unplaced = 0;
+
+  for (const s of sessions) {
+    const a = assignments[s.id];
+    if (!a || a.unplaced) { unplaced++; continue; }
+    placed++;
+
+    const g = groupsMap[s.groupId];
+    const t = teachersMap[s.teacherId];
+    if (!g || !t) { hard += 10; continue; }
+
+    const { day, slot, week } = a;
+    if (!g.allowedDays[day]) hard += 5;
+    if (!t.allowedDays[day]) hard += 5;
+    if (slot < t.slotStart || slot > t.slotEnd) hard += 5;
+
+    const weeks = week === "both" ? [0, 1] : [week];
+    const bit = 1 << slot;
+
+    for (const w of weeks) {
+      if (groupMask[s.groupId][w][day] & bit) hard += 20; // накладка у группы
+      groupMask[s.groupId][w][day] |= bit;
+
+      if (teacherMask[s.teacherId][w][day] & bit) hard += 20; // накладка у преподавателя
+      teacherMask[s.teacherId][w][day] |= bit;
+
+      const dd = groupDiscDay[s.groupId][w][day];
+      dd[s.disciplineId] = (dd[s.disciplineId] || 0) + 1;
+    }
+  }
+
+  if (unplaced > 0) hard += unplaced * 6;
+
+  let soft = 0;
+  let studentWindows = 0;
+  let teacherWindows = 0;
+
+  // Группы: maxPerDay, окна студентов, повторы дисциплины в день
+  for (const g of config.groups) {
+    for (let w = 0; w < 2; w++) {
+      for (let d = 0; d < 6; d++) {
+        const mask = groupMask[g.id][w][d];
+        let cnt = 0, minS = 99, maxS = -1;
+        for (let sl = 0; sl < 6; sl++) {
+          if (mask & (1 << sl)) {
+            cnt++;
+            if (sl < minS) minS = sl;
+            if (sl > maxS) maxS = sl;
+            soft += sl * 0.35; // лёгкое предпочтение более ранним парам
+          }
+        }
+        if (cnt > g.maxPerDay) hard += (cnt - g.maxPerDay) * 15;
+
+        if (cnt >= 2) {
+          const span = maxS - minS + 1;
+          const win = span - cnt;
+          studentWindows += win;
+          soft += win * 150; // ГЛАВНЫЙ приоритет — окна студентов
+          soft += span * 0.8;
+        }
+
+        const dd = groupDiscDay[g.id][w][d];
+        for (const discId in dd) {
+          if (dd[discId] > 1) soft += (dd[discId] - 1) * 25;
+        }
+      }
+    }
+  }
+
+  // Преподаватели: окна и перегрузка
+  for (const t of config.teachers) {
+    for (let w = 0; w < 2; w++) {
+      for (let d = 0; d < 6; d++) {
+        const mask = teacherMask[t.id][w][d];
+        let cnt = 0, minS = 99, maxS = -1;
+        for (let sl = 0; sl < 6; sl++) {
+          if (mask & (1 << sl)) {
+            cnt++;
+            if (sl < minS) minS = sl;
+            if (sl > maxS) maxS = sl;
+          }
+        }
+        if (cnt >= 2) {
+          const span = maxS - minS + 1;
+          const win = span - cnt;
+          teacherWindows += win;
+          soft += win * 45; // второй приоритет — окна преподавателей
+        }
+        if (cnt > 3) soft += (cnt - 3) * 18;
+      }
+    }
+  }
+
+  const hardCost = hard * 3000;
+  const cost = hardCost + soft;
+  return { cost, hard, soft, studentWindows, teacherWindows, placed, unplaced };
+}
+
+/* ============================================================
+   РЕШАТЕЛЬ: SIMULATED ANNEALING + МНОГОКРАТНЫЕ ПЕРЕЗАПУСКИ
+   ============================================================ */
+async function solveTimetable(config, onProgress) {
+  const sessions = buildSessions(config);
+  const domains = buildDomains(sessions, config);
+
+  const placeable = sessions.filter(s => domains[s.id] && domains[s.id].length > 0);
+  const impossible = sessions.filter(s => !domains[s.id] || domains[s.id].length === 0);
+
+  const baseAssignments = {};
+  impossible.forEach(s => {
+    baseAssignments[s.id] = { unplaced: true, reason: "Нет допустимых дней/пар (пересечение доступности группы и преподавателя пусто)" };
+  });
+
+  if (placeable.length === 0) {
+    return { assignments: baseAssignments, metrics: evaluateState(baseAssignments, sessions, config), sessions };
+  }
+
+  let globalBest = null;
+  let globalBestScore = Infinity;
+  let globalBestMetrics = null;
+
+  const RESTARTS = 7;
+  const ITERS = 5500;
+
+  for (let r = 0; r < RESTARTS; r++) {
+    const assign = { ...baseAssignments };
+    placeable.forEach(s => {
+      const dom = domains[s.id];
+      const pick = dom[Math.floor(Math.random() * dom.length)];
+      assign[s.id] = { day: pick.day, slot: pick.slot, week: pick.week };
+    });
+
+    let curMetrics = evaluateState(assign, sessions, config);
+    let curCost = curMetrics.hard * 3000 + curMetrics.soft;
+
+    const scoreOf = (m) => m.hard * 1e7 + m.soft;
+    if (scoreOf(curMetrics) < globalBestScore) {
+      globalBestScore = scoreOf(curMetrics);
+      globalBest = JSON.parse(JSON.stringify(assign));
+      globalBestMetrics = curMetrics;
+    }
+
+    let T = 1400;
+    const cool = Math.pow(0.0008, 1 / ITERS);
+
+    for (let i = 0; i < ITERS; i++) {
+      const s = placeable[Math.floor(Math.random() * placeable.length)];
+      const dom = domains[s.id];
+      const pick = dom[Math.floor(Math.random() * dom.length)];
+
+      const prev = assign[s.id];
+      assign[s.id] = { day: pick.day, slot: pick.slot, week: pick.week };
+
+      const nextMetrics = evaluateState(assign, sessions, config);
+      const nextCost = nextMetrics.hard * 3000 + nextMetrics.soft;
+      const delta = nextCost - curCost;
+
+      if (delta <= 0 || Math.random() < Math.exp(-delta / T)) {
+        curMetrics = nextMetrics;
+        curCost = nextCost;
+        const sc = scoreOf(nextMetrics);
+        if (sc < globalBestScore) {
+          globalBestScore = sc;
+          globalBest = JSON.parse(JSON.stringify(assign));
+          globalBestMetrics = nextMetrics;
+        }
+      } else {
+        assign[s.id] = prev;
+      }
+      T *= cool;
+    }
+
+    // Жадная доводка после отжига
+    let improved = true;
+    let passes = 0;
+    while (improved && passes < 3) {
+      improved = false;
+      passes++;
+      for (const s of placeable) {
+        const curA = globalBest[s.id];
+        let bestA = curA;
+        let bestSc = globalBestScore;
+        for (const pick of domains[s.id]) {
+          globalBest[s.id] = { day: pick.day, slot: pick.slot, week: pick.week };
+          const m = evaluateState(globalBest, sessions, config);
+          const sc = scoreOf(m);
+          if (sc < bestSc) {
+            bestSc = sc;
+            bestA = { day: pick.day, slot: pick.slot, week: pick.week };
+            improved = true;
+          }
+        }
+        globalBest[s.id] = bestA;
+        globalBestScore = bestSc;
+      }
+    }
+
+    if (onProgress) onProgress(Math.round(((r + 1) / RESTARTS) * 100));
+    await new Promise(res => setTimeout(res, 0));
+  }
+
+  const finalMetrics = evaluateState(globalBest, sessions, config);
+  return { assignments: globalBest, metrics: finalMetrics, sessions };
+}
+
+/* ============================================================
+   МЕТРИКИ ДЛЯ UI (детальная расшифровка)
+   ============================================================ */
+function computeDetailedMetrics(config, assignments) {
+  const sessions = buildSessions(config);
+  const groupsMap = {};
+  config.groups.forEach(g => { groupsMap[g.id] = g; });
+  const teachersMap = {};
+  config.teachers.forEach(t => { teachersMap[t.id] = t; });
+
+  const groupMask = {};
+  const teacherMask = {};
+  const groupDiscDay = {};
+  config.groups.forEach(g => {
+    groupMask[g.id] = [new Array(6).fill(0), new Array(6).fill(0)];
+    groupDiscDay[g.id] = [
+      Array.from({ length: 6 }, () => ({})),
+      Array.from({ length: 6 }, () => ({}))
+    ];
+  });
+  config.teachers.forEach(t => {
+    teacherMask[t.id] = [new Array(6).fill(0), new Array(6).fill(0)];
+  });
+
+  let hardConflicts = 0;
+  let conflictDetails = [];
+  let placed = 0;
+  let unplaced = 0;
+  const placedMap = {}; // day_slot_week -> array of session info for rendering
+
+  for (const s of sessions) {
+    const a = assignments[s.id];
+    if (!a || a.unplaced) {
+      unplaced++;
+      continue;
+    }
+    placed++;
+    const g = groupsMap[s.groupId];
+    const t = teachersMap[s.teacherId];
+    if (!g || !t) { hardConflicts++; continue; }
+
+    const { day, slot, week } = a;
+    if (!g.allowedDays[day] || !t.allowedDays[day] || slot < t.slotStart || slot > t.slotEnd) {
+      hardConflicts++;
+      conflictDetails.push(`Вне доступности: ${s.groupName} / ${s.teacherName} (${s.disciplineName})`);
+    }
+
+    const weeks = week === "both" ? [0, 1] : [week];
+    const bit = 1 << slot;
+    for (const w of weeks) {
+      if (groupMask[s.groupId][w][day] & bit) {
+        hardConflicts++;
+        conflictDetails.push(`Накладка у группы ${g.name}: ${DAYS[day]}, ${SLOTS[slot].label}`);
+      }
+      groupMask[s.groupId][w][day] |= bit;
+
+      if (teacherMask[s.teacherId][w][day] & bit) {
+        hardConflicts++;
+        conflictDetails.push(`Накладка у преподавателя ${t.name}: ${DAYS[day]}, ${SLOTS[slot].label}`);
+      }
+      teacherMask[s.teacherId][w][day] |= bit;
+
+      const dd = groupDiscDay[s.groupId][w][day];
+      dd[s.disciplineId] = (dd[s.disciplineId] || 0) + 1;
+    }
+  }
+
+  let studentWindows = 0;
+  let studentWindowDetails = [];
+  for (const g of config.groups) {
+    for (let w = 0; w < 2; w++) {
+      for (let d = 0; d < 6; d++) {
+        const mask = groupMask[g.id][w][d];
+        let cnt = 0, minS = 99, maxS = -1;
+        for (let sl = 0; sl < 6; sl++) {
+          if (mask & (1 << sl)) {
+            cnt++;
+            if (sl < minS) minS = sl;
+            if (sl > maxS) maxS = sl;
+          }
+        }
+        if (cnt > g.maxPerDay) {
+          hardConflicts += (cnt - g.maxPerDay);
+          conflictDetails.push(`Превышен лимит пар в день у ${g.name}: ${DAYS[d]} (${cnt} > ${g.maxPerDay})`);
+        }
+        if (cnt >= 2) {
+          const span = maxS - minS + 1;
+          const win = span - cnt;
+          if (win > 0) {
+            studentWindows += win;
+            studentWindowDetails.push(`${g.name}, ${w === 0 ? "нед.1" : "нед.2"}, ${DAYS[d]}: окно ${win} пар(ы)`);
+          }
+        }
+      }
+    }
+  }
+
+  let teacherWindows = 0;
+  for (const t of config.teachers) {
+    for (let w = 0; w < 2; w++) {
+      for (let d = 0; d < 6; d++) {
+        const mask = teacherMask[t.id][w][d];
+        let cnt = 0, minS = 99, maxS = -1;
+        for (let sl = 0; sl < 6; sl++) {
+          if (mask & (1 << sl)) {
+            cnt++;
+            if (sl < minS) minS = sl;
+            if (sl > maxS) maxS = sl;
+          }
+        }
+        if (cnt >= 2) {
+          const span = maxS - minS + 1;
+          const win = span - cnt;
+          teacherWindows += win;
+        }
+      }
+    }
+  }
+
+  return {
+    totalSessions: sessions.length,
+    placed,
+    unplaced,
+    hardConflicts,
+    conflictDetails,
+    studentWindows,
+    studentWindowDetails,
+    teacherWindows,
+    sessions,
+    groupMask,
+    teacherMask
+  };
+}
+
+/* ============================================================
+   ВСПОМОГАТЕЛЬНЫЕ UI-КОМПОНЕНТЫ
+   ============================================================ */
+function DayCheckboxes({ value, onChange }) {
+  return (
+    <div className="days-row">
+      {DAYS.map((d, idx) => (
+        <label key={d} className="day-chip">
+          <input
+            type="checkbox"
+            checked={Boolean(value[idx])}
+            onChange={e => {
+              const next = [...value];
+              next[idx] = e.target.checked;
+              onChange(next);
+            }}
+          />
+          {d}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function downloadText(filename, text, mime = "application/json;charset=utf-8") {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ============================================================
+   ГЛАВНЫЙ КОМПОНЕНТ
+   ============================================================ */
+function App() {
+  const [config, setConfig] = useState(buildDefaultConfig);
+  const [assignments, setAssignments] = useState({});
+  const [tab, setTab] = useState("schedule");
+  const [viewGroup, setViewGroup] = useState("all");
+  const [viewTeacher, setViewTeacher] = useState("all");
+  const [weekView, setWeekView] = useState(0); // 0 | 1 | "both"
+  const [solving, setSolving] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [selectedSessionId, setSelectedSessionId] = useState(null);
+  const [modalSession, setModalSession] = useState(null);
+  const [notice, setNotice] = useState(null);
+
+  // Состояние форм добавления
+  const [newGroup, setNewGroup] = useState({ name: "", allowedDays: [true, true, true, true, true, false], maxPerDay: 4 });
+  const [newTeacher, setNewTeacher] = useState({ name: "", allowedDays: [true, true, true, true, true, false], slotStart: 0, slotEnd: 5 });
+  const [newDisc, setNewDisc] = useState({
+    groupId: "", name: "", totalLectures: 10, totalSeminars: 10,
+    lecRate: 1, lecMode: "weekly", semRate: 1, semMode: "weekly",
+    lecTeacherId: "", semTeacherId: ""
+  });
+
+  useEffect(() => {
+    try {
+      const rawCfg = localStorage.getItem("vuz_tt_config_v1");
+      const rawAsg = localStorage.getItem("vuz_tt_assign_v1");
+      if (rawCfg) {
+        const parsed = JSON.parse(rawCfg);
+        if (parsed && parsed.groups && parsed.teachers && parsed.disciplines) {
+          setConfig(parsed);
+        }
+      }
+      if (rawAsg) {
+        const parsedA = JSON.parse(rawAsg);
+        if (parsedA && typeof parsedA === "object") setAssignments(parsedA);
+      }
+    } catch (e) {}
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem("vuz_tt_config_v1", JSON.stringify(config)); } catch (e) {}
+  }, [config]);
+
+  useEffect(() => {
+    try { localStorage.setItem("vuz_tt_assign_v1", JSON.stringify(assignments)); } catch (e) {}
+  }, [assignments]);
+
+  useEffect(() => {
+    if (newDisc.groupId === "" && config.groups.length > 0) {
+      setNewDisc(prev => ({ ...prev, groupId: config.groups[0].id }));
+    }
+  }, [config.groups]);
+
+  useEffect(() => {
+    if (newDisc.lecTeacherId === "" && config.teachers.length > 0) {
+      setNewDisc(prev => ({ ...prev, lecTeacherId: config.teachers[0].id, semTeacherId: config.teachers[0].id }));
+    }
+  }, [config.teachers]);
+
+  function showNotice(msg) {
+    setNotice(msg);
+    setTimeout(() => setNotice(null), 3000);
+  }
+
+  const sessions = useMemo(() => buildSessions(config), [config]);
+  const metrics = useMemo(() => computeDetailedMetrics(config, assignments), [config, assignments]);
+
+  // Группировка занятий для отображения
+  const displaySessions = useMemo(() => {
+    return sessions.filter(s => {
+      if (viewGroup !== "all" && s.groupId !== viewGroup) return false;
+      if (viewTeacher !== "all" && s.teacherId !== viewTeacher) return false;
+      return true;
+    });
+  }, [sessions, viewGroup, viewTeacher]);
+
+  // Карта ячеек для текущего weekView
+  const cellMap = useMemo(() => {
+    const map = {};
+    displaySessions.forEach(s => {
+      const a = assignments[s.id];
+      if (!a || a.unplaced) return;
+      const weeks = a.week === "both" ? ["both"] : [String(a.week)];
+      // Определяем, показывать ли в выбранном weekView
+      const show = weekView === "both" ? true : (a.week === "both" || a.week === weekView);
+      if (!show) return;
+      const key = `${a.day}_${a.slot}`;
+      if (!map[key]) map[key] = [];
+      map[key].push({ session: s, assignment: a });
+    });
+    return map;
+  }, [displaySessions, assignments, weekView]);
+
+  async function handleGenerate() {
+    if (solving) return;
+    setSolving(true);
+    setProgress(0);
+    setSelectedSessionId(null);
+    setNotice(null);
+    try {
+      const res = await solveTimetable(config, (p) => setProgress(p));
+      setAssignments(res.assignments);
+      const m = res.metrics;
+      if (m.unplaced > 0) {
+        showNotice(`Расписание построено, но ${m.unplaced} занят. не удалось разместить (нет доступных дней/пар).`);
+      } else if (m.hard > 0) {
+        showNotice(`Расписание построено, но остались конфликты (${m.hard}). Попробуйте перестроить или изменить ограничения.`);
+      } else {
+        showNotice("Оптимальное расписание успешно построено!");
+      }
+    } catch (e) {
+      showNotice("Ошибка при построении: " + e.message);
+    } finally {
+      setSolving(false);
+      setProgress(0);
+    }
+  }
+
+  function tryMoveSession(sessionId, day, slot) {
+    const s = sessions.find(x => x.id === sessionId);
+    if (!s) return;
+    const g = config.groups.find(x => x.id === s.groupId);
+    const t = config.teachers.find(x => x.id === s.teacherId);
+    if (!g || !t) return;
+
+    if (!g.allowedDays[day] || !t.allowedDays[day]) {
+      showNotice("Нельзя: день недоступен для группы или преподавателя.");
+      return;
+    }
+    if (slot < t.slotStart || slot > t.slotEnd) {
+      showNotice("Нельзя: пара вне разрешённого интервала преподавателя.");
+      return;
+    }
+
+    let targetWeek = "both";
+    if (s.repeat === "weekly") {
+      targetWeek = "both";
+    } else {
+      if (weekView === 0 || weekView === 1) {
+        targetWeek = weekView;
+      } else {
+        // В сводном режиме выбираем неделю: если на этом слоте уже есть занятие группы/препода в неделе 0 — ставим в 1, иначе 0
+        const occ0 = Object.values(assignments).some(a =>
+          a && !a.unplaced && a.day === day && a.slot === slot &&
+          (a.week === "both" || a.week === 0) &&
+          (sessions.find(x => x.id === a.id)?.groupId === s.groupId || sessions.find(x => x.id === a.id)?.teacherId === s.teacherId)
+        );
+        targetWeek = occ0 ? 1 : 0;
+      }
+    }
+
+    setAssignments(prev => ({
+      ...prev,
+      [sessionId]: { day, slot, week: targetWeek }
+    }));
+    setSelectedSessionId(null);
+    showNotice("Занятие перемещено. Проверьте метрики.");
+  }
+
+  function handleCellClick(day, slot) {
+    if (!selectedSessionId) return;
+    tryMoveSession(selectedSessionId, day, slot);
+  }
+
+  // CRUD: группы
+  function addGroup(e) {
+    e.preventDefault();
+    if (!newGroup.name.trim()) return;
+    const g = { id: uid("g"), name: newGroup.name.trim(), allowedDays: [...newGroup.allowedDays], maxPerDay: Number(newGroup.maxPerDay) || 4 };
+    setConfig(prev => ({ ...prev, groups: [...prev.groups, g] }));
+    setNewGroup({ name: "", allowedDays: [true, true, true, true, true, false], maxPerDay: 4 });
+  }
+  function removeGroup(id) {
+    setConfig(prev => ({
+      ...prev,
+      groups: prev.groups.filter(g => g.id !== id),
+      disciplines: prev.disciplines.filter(d => d.groupId !== id)
+    }));
+  }
+  function updateGroup(id, patch) {
+    setConfig(prev => ({
+      ...prev,
+      groups: prev.groups.map(g => g.id === id ? { ...g, ...patch } : g)
+    }));
+  }
+
+  // CRUD: преподаватели
+  function addTeacher(e) {
+    e.preventDefault();
+    if (!newTeacher.name.trim()) return;
+    const t = {
+      id: uid("t"), name: newTeacher.name.trim(),
+      allowedDays: [...newTeacher.allowedDays],
+      slotStart: Number(newTeacher.slotStart),
+      slotEnd: Number(newTeacher.slotEnd)
+    };
+    setConfig(prev => ({ ...prev, teachers: [...prev.teachers, t] }));
+    setNewTeacher({ name: "", allowedDays: [true, true, true, true, true, false], slotStart: 0, slotEnd: 5 });
+  }
+  function removeTeacher(id) {
+    setConfig(prev => ({
+      ...prev,
+      teachers: prev.teachers.filter(t => t.id !== id),
+      disciplines: prev.disciplines.map(d => ({
+        ...d,
+        lecTeacherId: d.lecTeacherId === id ? "" : d.lecTeacherId,
+        semTeacherId: d.semTeacherId === id ? "" : d.semTeacherId
+      }))
+    }));
+  }
+  function updateTeacher(id, patch) {
+    setConfig(prev => ({
+      ...prev,
+      teachers: prev.teachers.map(t => t.id === id ? { ...t, ...patch } : t)
+    }));
+  }
+
+  // CRUD: дисциплины
+  function addDiscipline(e) {
+    e.preventDefault();
+    if (!newDisc.name.trim() || !newDisc.groupId) return;
+    const d = {
+      id: uid("d"),
+      groupId: newDisc.groupId,
+      name: newDisc.name.trim(),
+      totalLectures: Number(newDisc.totalLectures) || 0,
+      totalSeminars: Number(newDisc.totalSeminars) || 0,
+      lecRate: Number(newDisc.lecRate) || 0,
+      lecMode: newDisc.lecMode,
+      semRate: Number(newDisc.semRate) || 0,
+      semMode: newDisc.semMode,
+      lecTeacherId: newDisc.lecTeacherId,
+      semTeacherId: newDisc.semTeacherId
+    };
+    setConfig(prev => ({ ...prev, disciplines: [...prev.disciplines, d] }));
+    setNewDisc(prev => ({ ...prev, name: "", totalLectures: 10, totalSeminars: 10 }));
+  }
+  function removeDiscipline(id) {
+    setConfig(prev => ({ ...prev, disciplines: prev.disciplines.filter(d => d.id !== id) }));
+  }
+  function updateDiscipline(id, patch) {
+    setConfig(prev => ({
+      ...prev,
+      disciplines: prev.disciplines.map(d => d.id === id ? { ...d, ...patch } : d)
+    }));
+  }
+
+  function resetDemo() {
+    setConfig(buildDefaultConfig());
+    setAssignments({});
+    setSelectedSessionId(null);
+    showNotice("Загружена демо-конфигурация. Нажмите «Построить расписание».");
+  }
+
+  function exportConfig() {
+    downloadText("vuz_schedule_config.json", JSON.stringify({ config, assignments }, null, 2));
+  }
+
+  function importConfigFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ""));
+        if (parsed.config && parsed.config.groups && parsed.config.teachers && parsed.config.disciplines) {
+          setConfig(parsed.config);
+          setAssignments(parsed.assignments || {});
+          showNotice("Конфигурация импортирована.");
+        } else if (parsed.groups && parsed.teachers && parsed.disciplines) {
+          setConfig(parsed);
+          setAssignments({});
+          showNotice("Конфигурация импортирована.");
+        } else {
+          showNotice("Некорректный формат файла.");
+        }
+      } catch (err) {
+        showNotice("Ошибка чтения файла: " + err.message);
+      }
+    };
+    reader.readAsText(file, "utf-8");
+    e.target.value = "";
+  }
+
+  const hasSchedule = Object.keys(assignments).length > 0;
+
+  return (
+    <div className="app">
+      <header className="header">
+        <div>
+          <h1>🎓 Оптимальное расписание ВУЗа <span className="h1sub">· учебные группы и преподаватели</span></h1>
+          <div className="subtitle">
+            Учёт пожеланий преподавателей · без накладок · минимизация окон студентов и преподавателей
+          </div>
+        </div>
+        <div className="header-right no-print">
+          <div className="tabs">
+            <button className={"tab" + (tab === "schedule" ? " active" : "")} onClick={() => setTab("schedule")}>🗓 Расписание</button>
+            <button className={"tab" + (tab === "groups" ? " active" : "")} onClick={() => setTab("groups")}>👥 Группы</button>
+            <button className={"tab" + (tab === "teachers" ? " active" : "")} onClick={() => setTab("teachers")}>👨‍🏫 Преподаватели</button>
+            <button className={"tab" + (tab === "disciplines" ? " active" : "")} onClick={() => setTab("disciplines")}>📚 Дисциплины</button>
+            <button className={"tab" + (tab === "data" ? " active" : "")} onClick={() => setTab("data")}>⚙️ Данные</button>
+          </div>
+        </div>
+      </header>
+
+      {notice && <div className="warn-box no-print">{notice}</div>}
+
+      {/* ==================== РАСПИСАНИЕ ==================== */}
+      {tab === "schedule" && (
+        <>
+          <div className="card no-print">
+            <div className="controls-row">
+              <button className="btn primary" onClick={handleGenerate} disabled={solving}>
+                {solving ? "Оптимизация…" : "⚡ Построить оптимальное расписание"}
+              </button>
+              {solving && (
+                <div style={{ flex: 1, minWidth: 160 }}>
+                  <div className="progress-wrap">
+                    <div className="progress-fill" style={{ width: progress + "%" }}></div>
+                  </div>
+                  <div className="muted">Прогресс: {progress}%</div>
+                </div>
+              )}
+              {hasSchedule && !solving && (
+                <button className="act-btn" onClick={() => setAssignments({})}>🧹 Очистить расписание</button>
+              )}
+              {hasSchedule && (
+                <button className="act-btn" onClick={() => window.print()}>🖨 Печать / PDF</button>
+              )}
+            </div>
+
+            <div className="controls-row" style={{ marginTop: 8 }}>
+              <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <span>Группа:</span>
+                <select value={viewGroup} onChange={e => { setViewGroup(e.target.value); if (e.target.value !== "all") setViewTeacher("all"); }}>
+                  <option value="all">Все группы</option>
+                  {config.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </select>
+              </label>
+              <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <span>Преподаватель:</span>
+                <select value={viewTeacher} onChange={e => { setViewTeacher(e.target.value); if (e.target.value !== "all") setViewGroup("all"); }}>
+                  <option value="all">Все преподаватели</option>
+                  {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </label>
+              <div className="tabs">
+                <button className={"tab" + (weekView === 0 ? " active" : "")} onClick={() => setWeekView(0)}>Неделя 1 (нечётная)</button>
+                <button className={"tab" + (weekView === 1 ? " active" : "")} onClick={() => setWeekView(1)}>Неделя 2 (чётная)</button>
+                <button className={"tab" + (weekView === "both" ? " active" : "")} onClick={() => setWeekView("both")}>Обе недели (сводно)</button>
+              </div>
+            </div>
+            {selectedSessionId && (
+              <div className="warn-box" style={{ marginTop: 8, marginBottom: 0 }}>
+                Выбрано занятие для переноса. Кликните по нужной ячейке (день + пара).{" "}
+                <button className="act-btn" onClick={() => setSelectedSessionId(null)}>Отменить выбор</button>
+              </div>
+            )}
+          </div>
+
+          <div className="stats-grid">
+            <div className="stat"><div className="val">{metrics.placed} / {metrics.totalSessions}</div><div className="lbl">Размещено занятий в цикле</div></div>
+            <div className={"stat " + (metrics.hardConflicts === 0 ? "ok" : "bad")}>
+              <div className="val">{metrics.hardConflicts}</div><div className="lbl">Жёстких конфликтов</div>
+            </div>
+            <div className={"stat " + (metrics.studentWindows === 0 ? "ok" : "warn")}>
+              <div className="val">{metrics.studentWindows}</div><div className="lbl">Окон у студентов (пар)</div>
+            </div>
+            <div className={"stat " + (metrics.teacherWindows === 0 ? "ok" : "warn")}>
+              <div className="val">{metrics.teacherWindows}</div><div className="lbl">Окон у преподавателей (пар)</div>
+            </div>
+            <div className="stat">
+              <div className="val">{metrics.unplaced}</div><div className="lbl">Не размещено (нет мест)</div>
+            </div>
+          </div>
+
+          {metrics.hardConflicts > 0 && (
+            <div className="error-box no-print">
+              <b>Обнаружены конфликты ({metrics.hardConflicts}):</b>
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                {metrics.conflictDetails.slice(0, 8).map((c, i) => <li key={i}>{c}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {metrics.unplaced > 0 && (
+            <div className="error-box no-print">
+              <b>Не удалось разместить {metrics.unplaced} занят.:</b> проверьте пересечение доступных дней и интервалов у групп и преподавателей.
+            </div>
+          )}
+
+          <div className="tt-wrap">
+            <table className="tt-table">
+              <thead>
+                <tr>
+                  <th className="tt-th-slot">Пара / время</th>
+                  {DAYS.map((d, i) => <th key={d} className="tt-th-day">{d}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {SLOTS.map((slot, sIdx) => (
+                  <tr key={slot.id}>
+                    <td className="tt-th-slot">
+                      <b>{slot.label}</b><br />{slot.time}
+                    </td>
+                    {DAYS.map((dayName, dIdx) => {
+                      const key = `${dIdx}_${sIdx}`;
+                      const items = cellMap[key] || [];
+                      const isTarget = selectedSessionId && Boolean(
+                        (() => {
+                          const sel = sessions.find(x => x.id === selectedSessionId);
+                          return sel && sel.groupId && true;
+                        })()
+                      );
+                      return (
+                        <td key={dayName} className="tt-cell" onClick={() => handleCellClick(dIdx, sIdx)}>
+                          {items.map(({ session, assignment }) => {
+                            // Проверка конфликта по текущей расстановке
+                            const hasConflict = metrics.conflictDetails.some(txt => txt.includes(session.groupName) || txt.includes(session.teacherName));
+                            const isSelected = selectedSessionId === session.id;
+                            const isLec = session.type === "lecture";
+                            return (
+                              <div
+                                key={session.id}
+                                className={"session-card " + (isLec ? "lecture " : "seminar ") + (isSelected ? "selected " : "") + (hasConflict ? "conflict" : "")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedSessionId(isSelected ? null : session.id);
+                                }}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  setModalSession(session);
+                                }}
+                                title="Клик — выбрать для переноса; двойной клик — подробности"
+                              >
+                                <div className="sc-title">
+                                  <span className={"badge " + (isLec ? "badge-lec" : "badge-sem")}>{isLec ? "Л" : "С"}</span>
+                                  {assignment.week === "both" ? (
+                                    <span className="badge badge-week">кажд.</span>
+                                  ) : assignment.week === 0 ? (
+                                    <span className="badge badge-w1">1н</span>
+                                  ) : (
+                                    <span className="badge badge-w2">2н</span>
+                                  )}
+                                  {session.disciplineName}
+                                </div>
+                                <div className="sc-sub">
+                                  {viewGroup === "all" ? session.groupName + " · " : ""}{session.teacherName}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {!hasSchedule && !solving && (
+            <div className="card" style={{ textAlign: "center", marginTop: 12 }}>
+              <h3>Расписание ещё не построено</h3>
+              <div className="muted" style={{ marginBottom: 10 }}>
+                Проверьте демо-данные на вкладках «Группы», «Преподаватели», «Дисциплины» и нажмите «Построить оптимальное расписание».
+              </div>
+              <button className="btn primary" onClick={handleGenerate}>⚡ Построить оптимальное расписание</button>
+            </div>
+          )}
+
+          {metrics.studentWindowDetails.length > 0 && (
+            <div className="card no-print" style={{ marginTop: 12 }}>
+              <h3>Детализация окон у студентов</h3>
+              <div className="muted" style={{ lineHeight: 1.6 }}>
+                {metrics.studentWindowDetails.join(" · ")}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ==================== ГРУППЫ ==================== */}
+      {tab === "groups" && (
+        <>
+          <div className="card">
+            <h3>Добавить учебную группу</h3>
+            <form onSubmit={addGroup}>
+              <div className="form-grid">
+                <label className="field">Название группы
+                  <input value={newGroup.name} onChange={e => setNewGroup({ ...newGroup, name: e.target.value })} placeholder="Например, Ю-11" />
+                </label>
+                <label className="field">Макс. пар в день
+                  <input type="number" min="1" max="6" value={newGroup.maxPerDay} onChange={e => setNewGroup({ ...newGroup, maxPerDay: e.target.value })} />
+                </label>
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <div className="field" style={{ marginBottom: 4 }}>Дни, в которые можно ставить занятия:</div>
+                <DayCheckboxes value={newGroup.allowedDays} onChange={v => setNewGroup({ ...newGroup, allowedDays: v })} />
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <button className="btn primary" type="submit">Добавить группу</button>
+              </div>
+            </form>
+          </div>
+
+          <div className="card">
+            <h3>Группы ({config.groups.length})</h3>
+            <div className="item-list">
+              {config.groups.map(g => (
+                <div className="item-card" key={g.id}>
+                  <div className="item-head">
+                    <div className="item-title">{g.name}</div>
+                    <button className="act-btn danger" onClick={() => removeGroup(g.id)}>Удалить</button>
+                  </div>
+                  <div className="form-grid">
+                    <label className="field">Название
+                      <input value={g.name} onChange={e => updateGroup(g.id, { name: e.target.value })} />
+                    </label>
+                    <label className="field">Макс. пар в день
+                      <input type="number" min="1" max="6" value={g.maxPerDay} onChange={e => updateGroup(g.id, { maxPerDay: Number(e.target.value) || 1 })} />
+                    </label>
+                  </div>
+                  <div style={{ marginTop: 6 }}>
+                    <DayCheckboxes value={g.allowedDays} onChange={v => updateGroup(g.id, { allowedDays: v })} />
+                  </div>
+                </div>
+              ))}
+              {config.groups.length === 0 && <div className="muted">Групп пока нет.</div>}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ==================== ПРЕПОДАВАТЕЛИ ==================== */}
+      {tab === "teachers" && (
+        <>
+          <div className="card">
+            <h3>Добавить преподавателя</h3>
+            <form onSubmit={addTeacher}>
+              <div className="form-grid">
+                <label className="field">ФИО
+                  <input value={newTeacher.name} onChange={e => setNewTeacher({ ...newTeacher, name: e.target.value })} placeholder="Иванов И.И." />
+                </label>
+                <label className="field">Интервал пар: с
+                  <select value={newTeacher.slotStart} onChange={e => setNewTeacher({ ...newTeacher, slotStart: Number(e.target.value) })}>
+                    {SLOTS.map(s => <option key={s.id} value={s.id}>{s.label} ({s.time})</option>)}
+                  </select>
+                </label>
+                <label className="field">по
+                  <select value={newTeacher.slotEnd} onChange={e => setNewTeacher({ ...newTeacher, slotEnd: Number(e.target.value) })}>
+                    {SLOTS.map(s => <option key={s.id} value={s.id}>{s.label} ({s.time})</option>)}
+                  </select>
+                </label>
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <div className="field" style={{ marginBottom: 4 }}>Пожелания по дням:</div>
+                <DayCheckboxes value={newTeacher.allowedDays} onChange={v => setNewTeacher({ ...newTeacher, allowedDays: v })} />
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <button className="btn primary" type="submit">Добавить преподавателя</button>
+              </div>
+            </form>
+          </div>
+
+          <div className="card">
+            <h3>Преподаватели ({config.teachers.length})</h3>
+            <div className="item-list">
+              {config.teachers.map(t => (
+                <div className="item-card" key={t.id}>
+                  <div className="item-head">
+                    <div className="item-title">{t.name}</div>
+                    <button className="act-btn danger" onClick={() => removeTeacher(t.id)}>Удалить</button>
+                  </div>
+                  <div className="form-grid">
+                    <label className="field">ФИО
+                      <input value={t.name} onChange={e => updateTeacher(t.id, { name: e.target.value })} />
+                    </label>
+                    <label className="field">С пары
+                      <select value={t.slotStart} onChange={e => updateTeacher(t.id, { slotStart: Number(e.target.value) })}>
+                        {SLOTS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="field">По пару
+                      <select value={t.slotEnd} onChange={e => updateTeacher(t.id, { slotEnd: Number(e.target.value) })}>
+                        {SLOTS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <div style={{ marginTop: 6 }}>
+                    <DayCheckboxes value={t.allowedDays} onChange={v => updateTeacher(t.id, { allowedDays: v })} />
+                  </div>
+                </div>
+              ))}
+              {config.teachers.length === 0 && <div className="muted">Преподавателей пока нет.</div>}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ==================== ДИСЦИПЛИНЫ ==================== */}
+      {tab === "disciplines" && (
+        <>
+          <div className="card">
+            <h3>Добавить дисциплину</h3>
+            <form onSubmit={addDiscipline}>
+              <div className="form-grid">
+                <label className="field">Группа
+                  <select value={newDisc.groupId} onChange={e => setNewDisc({ ...newDisc, groupId: e.target.value })}>
+                    {config.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                  </select>
+                </label>
+                <label className="field">Название дисциплины
+                  <input value={newDisc.name} onChange={e => setNewDisc({ ...newDisc, name: e.target.value })} placeholder="Гражданское право" />
+                </label>
+                <label className="field">Всего лекций (за период)
+                  <input type="number" min="0" value={newDisc.totalLectures} onChange={e => setNewDisc({ ...newDisc, totalLectures: e.target.value })} />
+                </label>
+                <label className="field">Всего семинаров (за период)
+                  <input type="number" min="0" value={newDisc.totalSeminars} onChange={e => setNewDisc({ ...newDisc, totalSeminars: e.target.value })} />
+                </label>
+              </div>
+
+              <div className="two-col" style={{ marginTop: 8 }}>
+                <div className="item-card">
+                  <div className="item-title" style={{ marginBottom: 6 }}>Лекции в расписании</div>
+                  <div className="form-grid">
+                    <label className="field">Кол-во в неделю / цикл
+                      <input type="number" min="0" max="6" value={newDisc.lecRate} onChange={e => setNewDisc({ ...newDisc, lecRate: e.target.value })} />
+                    </label>
+                    <label className="field">Периодичность
+                      <select value={newDisc.lecMode} onChange={e => setNewDisc({ ...newDisc, lecMode: e.target.value })}>
+                        <option value="weekly">Каждую неделю</option>
+                        <option value="biweekly">Раз в две недели</option>
+                        <option value="none">Нет лекций</option>
+                      </select>
+                    </label>
+                    <label className="field">Преподаватель лекций
+                      <select value={newDisc.lecTeacherId} onChange={e => setNewDisc({ ...newDisc, lecTeacherId: e.target.value })}>
+                        <option value="">—</option>
+                        {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="item-card">
+                  <div className="item-title" style={{ marginBottom: 6 }}>Семинары в расписании</div>
+                  <div className="form-grid">
+                    <label className="field">Кол-во в неделю / цикл
+                      <input type="number" min="0" max="6" value={newDisc.semRate} onChange={e => setNewDisc({ ...newDisc, semRate: e.target.value })} />
+                    </label>
+                    <label className="field">Периодичность
+                      <select value={newDisc.semMode} onChange={e => setNewDisc({ ...newDisc, semMode: e.target.value })}>
+                        <option value="weekly">Каждую неделю</option>
+                        <option value="biweekly">Раз в две недели</option>
+                        <option value="none">Нет семинаров</option>
+                      </select>
+                    </label>
+                    <label className="field">Преподаватель семинаров
+                      <select value={newDisc.semTeacherId} onChange={e => setNewDisc({ ...newDisc, semTeacherId: e.target.value })}>
+                        <option value="">—</option>
+                        {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 10 }}>
+                <button className="btn primary" type="submit">Добавить дисциплину</button>
+              </div>
+            </form>
+          </div>
+
+          <div className="card">
+            <h3>Дисциплины ({config.disciplines.length})</h3>
+            <div className="item-list">
+              {config.disciplines.map(d => {
+                const grp = config.groups.find(g => g.id === d.groupId);
+                const lt = config.teachers.find(t => t.id === d.lecTeacherId);
+                const st = config.teachers.find(t => t.id === d.semTeacherId);
+                const lecWeeks = d.lecMode === "weekly" ? (d.lecRate > 0 ? Math.round(d.totalLectures / d.lecRate) : 0)
+                  : d.lecMode === "biweekly" ? (d.lecRate > 0 ? Math.round(d.totalLectures / (d.lecRate * 0.5)) : 0) : 0;
+                const semWeeks = d.semMode === "weekly" ? (d.semRate > 0 ? Math.round(d.totalSeminars / d.semRate) : 0)
+                  : d.semMode === "biweekly" ? (d.semRate > 0 ? Math.round(d.totalSeminars / (d.semRate * 0.5)) : 0) : 0;
+
+                return (
+                  <div className="item-card" key={d.id}>
+                    <div className="item-head">
+                      <div>
+                        <div className="item-title">{d.name}</div>
+                        <div className="item-meta">
+                          Группа: <b>{grp ? grp.name : "—"}</b> · Лекции: {d.totalLectures} ({d.lecMode === "biweekly" ? "раз в 2 нед." : d.lecMode === "weekly" ? "каждую нед." : "—"} по {d.lecRate}) · Семинары: {d.totalSeminars} ({d.semMode === "biweekly" ? "раз в 2 нед." : d.semMode === "weekly" ? "каждую нед." : "—"} по {d.semRate})
+                        </div>
+                        <div className="item-meta">
+                          Лектор: {lt ? lt.name : "—"} · Семинарист: {st ? st.name : "—"}
+                          {lecWeeks > 0 ? ` · Расчётно недель (лекц.): ~${lecWeeks}` : ""}
+                          {semWeeks > 0 ? ` · (сем.): ~${semWeeks}` : ""}
+                        </div>
+                      </div>
+                      <button className="act-btn danger" onClick={() => removeDiscipline(d.id)}>Удалить</button>
+                    </div>
+
+                    <div className="form-grid" style={{ marginTop: 6 }}>
+                      <label className="field">Группа
+                        <select value={d.groupId} onChange={e => updateDiscipline(d.id, { groupId: e.target.value })}>
+                          {config.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="field">Название
+                        <input value={d.name} onChange={e => updateDiscipline(d.id, { name: e.target.value })} />
+                      </label>
+                      <label className="field">Всего лекций
+                        <input type="number" value={d.totalLectures} onChange={e => updateDiscipline(d.id, { totalLectures: Number(e.target.value) || 0 })} />
+                      </label>
+                      <label className="field">Всего семинаров
+                        <input type="number" value={d.totalSeminars} onChange={e => updateDiscipline(d.id, { totalSeminars: Number(e.target.value) || 0 })} />
+                      </label>
+                      <label className="field">Лекц. в цикл
+                        <input type="number" min="0" max="6" value={d.lecRate} onChange={e => updateDiscipline(d.id, { lecRate: Number(e.target.value) || 0 })} />
+                      </label>
+                      <label className="field">Режим лекций
+                        <select value={d.lecMode} onChange={e => updateDiscipline(d.id, { lecMode: e.target.value })}>
+                          <option value="weekly">Каждую неделю</option>
+                          <option value="biweekly">Раз в 2 недели</option>
+                          <option value="none">Нет</option>
+                        </select>
+                      </label>
+                      <label className="field">Лектор
+                        <select value={d.lecTeacherId} onChange={e => updateDiscipline(d.id, { lecTeacherId: e.target.value })}>
+                          <option value="">—</option>
+                          {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="field">Семин. в цикл
+                        <input type="number" min="0" max="6" value={d.semRate} onChange={e => updateDiscipline(d.id, { semRate: Number(e.target.value) || 0 })} />
+                      </label>
+                      <label className="field">Режим семинаров
+                        <select value={d.semMode} onChange={e => updateDiscipline(d.id, { semMode: e.target.value })}>
+                          <option value="weekly">Каждую неделю</option>
+                          <option value="biweekly">Раз в 2 недели</option>
+                          <option value="none">Нет</option>
+                        </select>
+                      </label>
+                      <label className="field">Семинарист
+                        <select value={d.semTeacherId} onChange={e => updateDiscipline(d.id, { semTeacherId: e.target.value })}>
+                          <option value="">—</option>
+                          {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+              {config.disciplines.length === 0 && <div className="muted">Дисциплин пока нет.</div>}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ==================== ДАННЫЕ ==================== */}
+      {tab === "data" && (
+        <div className="card">
+          <h3>⚙️ Экспорт, импорт и сброс</h3>
+          <div className="muted" style={{ marginBottom: 10, lineHeight: 1.5 }}>
+            Конфигурация групп, преподавателей, дисциплин и построенное расписание сохраняются в браузере автоматически.
+            Для переноса на другой компьютер или в APK используйте экспорт/импорт JSON.
+          </div>
+          <div className="controls-row">
+            <button className="act-btn primary" onClick={exportConfig}>⬇ Экспорт JSON</button>
+            <label className="act-btn" style={{ cursor: "pointer" }}>
+              ⬆ Импорт JSON
+              <input type="file" accept=".json" style={{ display: "none" }} onChange={importConfigFile} />
+            </label>
+            <button className="act-btn danger" onClick={resetDemo}>🔄 Сбросить к демо-данным</button>
+          </div>
+          <div className="muted" style={{ marginTop: 12 }}>
+            Занятий в текущем 2-недельном цикле: <b>{sessions.length}</b> · размещено: <b>{metrics.placed}</b> · окон студентов: <b>{metrics.studentWindows}</b> · окон преподавателей: <b>{metrics.teacherWindows}</b>
+          </div>
+        </div>
+      )}
+
+      {modalSession && (
+        <div className="modal-bg" onClick={() => setModalSession(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>{modalSession.disciplineName}</h2>
+              <button className="modal-close" onClick={() => setModalSession(null)}>×</button>
+            </div>
+            <div className="modal-body">
+              <div><b>Тип:</b> {modalSession.type === "lecture" ? "Лекция" : "Семинар"}</div>
+              <div><b>Группа:</b> {modalSession.groupName}</div>
+              <div><b>Преподаватель:</b> {modalSession.teacherName}</div>
+              <div><b>Периодичность:</b> {modalSession.repeat === "weekly" ? "Каждую неделю" : "Раз в две недели"}</div>
+              <div><b>Всего по дисциплине:</b> {modalSession.totalCount} зан.</div>
+              <div style={{ marginTop: 10 }}>
+                <button className="act-btn primary" onClick={() => { setModalSession(null); }}>Закрыть</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="author-credit">
+        Кузаков Д.В., ВСФ РГУП им. В.М. Лебедева · генератор оптимального расписания
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
