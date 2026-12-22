@@ -1,3 +1,13 @@
+Добавил три улучшения:
+
+1. **Сортировка преподавателей по алфавиту** — во всех выпадающих списках (в расписании, в карточках дисциплин, в форме добавления дисциплины) и в списке на вкладке «Преподаватели».
+2. **Сортировка дисциплин по алфавиту** — на вкладке «Дисциплины» и при выгрузке (внутри каждой группы дисциплины тоже идут по алфавиту, так как порядок сессий наследуется).
+3. **Автодополнение названия дисциплины** — при вводе в поле «Название дисциплины» (в форме добавления) появляется выпадающий список ранее использованных названий с фильтрацией по подстроке. Работает и нативный `datalist`, и кастомный список (для WebView/офлайна). Клик по подсказке подставляет название в поле.
+   - Группы также отсортированы по алфавиту в списках/чекбоксах/выгрузке для единообразия.
+
+Скопируйте обновлённый `index.html`:
+
+```html
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -112,6 +122,12 @@
   .muted { color: #6e7681; font-size: 12px; }
   .author-credit { margin-top: 20px; padding: 10px 4px 2px; border-top: 1px solid #21262d;
                    text-align: center; font-size: 11px; color: #6e7681; }
+  .suggest-dropdown { position: absolute; top: 100%; left: 0; right: 0; z-index: 50;
+                      background: #161b22; border: 1px solid #30363d; border-radius: 6px;
+                      margin-top: 4px; max-height: 220px; overflow-y: auto;
+                      box-shadow: 0 4px 16px rgba(0,0,0,0.4); }
+  .suggest-item { padding: 6px 10px; cursor: pointer; font-size: 13px; border-bottom: 1px solid #21262d; color: #c9d1d9; }
+  .suggest-item:hover { background: #1f2937; color: #fff; }
   @media print {
     .no-print { display: none !important; }
     body { background: #fff; color: #000; }
@@ -170,6 +186,12 @@ function makeDefaultDaySlots(enabledArr, start = 0, end = 5) {
     start: clampSlot(start, 0),
     end: clampSlot(end, 5)
   }));
+}
+
+function sortByNameRu(arr) {
+  return [...arr].sort((a, b) =>
+    (a.name || "").localeCompare(b.name || "", "ru", { sensitivity: "base" })
+  );
 }
 
 /* ============================================================
@@ -936,6 +958,7 @@ function buildExportFragment(config, assignments, sessions, calendars, groups, w
       if (s.mode === "weekly") res.push(s);
       else if (a.week === parity) res.push(s);
     });
+    res.sort((x, y) => (x.disciplineName || "").localeCompare(y.disciplineName || "", "ru", { sensitivity: "base" }));
     return res;
   }
 
@@ -967,8 +990,10 @@ function buildExportFragment(config, assignments, sessions, calendars, groups, w
     `;
   }
 
+  const sortedGroupsLocal = sortByNameRu(groups);
+
   let html = "";
-  groups.forEach((group, idx) => {
+  sortedGroupsLocal.forEach((group, idx) => {
     const cal = calendars[group.id];
     const pageBreak = idx > 0 ? "page-break-before:always;" : "";
     html += `
@@ -1024,7 +1049,7 @@ function App() {
 
   const [selectedGroupIds, setSelectedGroupIds] = useState([]);
   const [viewTeacher, setViewTeacher] = useState("all");
-  const [weekView, setWeekView] = useState("both"); // "both" | 0 | 1
+  const [weekView, setWeekView] = useState("both");
 
   const [solving, setSolving] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -1032,8 +1057,7 @@ function App() {
   const [modalSession, setModalSession] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  // Диалог выгрузки
-  const [exportModal, setExportModal] = useState(null); // "word" | "pdf" | null
+  const [exportModal, setExportModal] = useState(null);
   const [exportGroupIds, setExportGroupIds] = useState([]);
   const [exportWeekMode, setExportWeekMode] = useState("both");
   const [exportSeparate, setExportSeparate] = useState(false);
@@ -1051,6 +1075,8 @@ function App() {
     lecRate: 1, lecMode: "weekly", semRate: 1, semMode: "weekly",
     lecTeacherId: "", semTeacherId: ""
   });
+
+  const [discNameFocused, setDiscNameFocused] = useState(false);
 
   useEffect(() => {
     try {
@@ -1114,6 +1140,28 @@ function App() {
     [config, assignments, sessions, calendars]
   );
 
+  // Сортированные по алфавиту списки для отображения
+  const sortedTeachers = useMemo(() => sortByNameRu(config.teachers), [config.teachers]);
+  const sortedGroups = useMemo(() => sortByNameRu(config.groups), [config.groups]);
+  const sortedDisciplines = useMemo(() => sortByNameRu(config.disciplines), [config.disciplines]);
+
+  const uniqueDisciplineNames = useMemo(() => {
+    const set = new Set();
+    config.disciplines.forEach(d => {
+      const n = (d.name || "").trim();
+      if (n) set.add(n);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "ru", { sensitivity: "base" }));
+  }, [config.disciplines]);
+
+  const discNameSuggestions = useMemo(() => {
+    const q = (newDisc.name || "").trim().toLowerCase();
+    if (!q) return [];
+    return uniqueDisciplineNames
+      .filter(n => n.toLowerCase().includes(q))
+      .slice(0, 12);
+  }, [newDisc.name, uniqueDisciplineNames]);
+
   const selectedSet = useMemo(() => new Set(selectedGroupIds), [selectedGroupIds]);
 
   const displaySessions = useMemo(() => {
@@ -1137,6 +1185,9 @@ function App() {
       const key = `${a.day}_${a.slot}`;
       if (!map[key]) map[key] = [];
       map[key].push({ session: s, assignment: a });
+    });
+    Object.keys(map).forEach(k => {
+      map[k].sort((x, y) => (x.session.disciplineName || "").localeCompare(y.session.disciplineName || "", "ru", { sensitivity: "base" }));
     });
     return map;
   }, [displaySessions, assignments, weekView]);
@@ -1308,6 +1359,7 @@ function App() {
     };
     setConfig(prev => ({ ...prev, disciplines: [...prev.disciplines, d] }));
     setNewDisc(prev => ({ ...prev, name: "", totalLectures: 10, totalSeminars: 10 }));
+    setDiscNameFocused(false);
   }
   function removeDiscipline(id) {
     setConfig(prev => ({ ...prev, disciplines: prev.disciplines.filter(d => d.id !== id) }));
@@ -1369,7 +1421,7 @@ function App() {
 
   async function performExport() {
     if (!exportModal || exportBusy) return;
-    const groups = config.groups.filter(g => exportGroupIds.includes(g.id));
+    const groups = sortedGroups.filter(g => exportGroupIds.includes(g.id));
     if (!groups.length) { showNotice("Выберите хотя бы одну группу для выгрузки."); return; }
     setExportBusy(true);
 
@@ -1387,7 +1439,6 @@ function App() {
           showNotice("Файл Word сформирован.");
         }
       } else {
-        // PDF
         if (!window.html2pdf) {
           const html = buildExportDocHtml(config, assignments, sessions, calendars, groups, exportWeekMode);
           openPrintWindow(html);
@@ -1502,7 +1553,7 @@ function App() {
             <div className="controls-row" style={{ marginTop: 8 }}>
               <span className="muted">Группы для отображения:</span>
               <button className="act-btn" onClick={selectAllGroups}>Все</button>
-              {config.groups.map(g => (
+              {sortedGroups.map(g => (
                 <label key={g.id} className="day-chip">
                   <input
                     type="checkbox"
@@ -1519,7 +1570,7 @@ function App() {
                 <span>Преподаватель:</span>
                 <select value={viewTeacher} onChange={e => setViewTeacher(e.target.value)}>
                   <option value="all">Все преподаватели</option>
-                  {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  {sortedTeachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
               </label>
               <div className="tabs">
@@ -1708,7 +1759,7 @@ function App() {
           <div className="card">
             <h3>Группы ({config.groups.length})</h3>
             <div className="item-list">
-              {config.groups.map(g => {
+              {sortedGroups.map(g => {
                 const cal = calendars[g.id];
                 return (
                   <div className="item-card" key={g.id}>
@@ -1778,7 +1829,7 @@ function App() {
           <div className="card">
             <h3>Преподаватели ({config.teachers.length})</h3>
             <div className="item-list">
-              {config.teachers.map(t => (
+              {sortedTeachers.map(t => (
                 <div className="item-card" key={t.id}>
                   <div className="item-head">
                     <div className="item-title">{t.name}</div>
@@ -1805,12 +1856,41 @@ function App() {
               <div className="form-grid">
                 <label className="field">Группа
                   <select value={newDisc.groupId} onChange={e => setNewDisc({ ...newDisc, groupId: e.target.value })}>
-                    {config.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    {sortedGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                   </select>
                 </label>
-                <label className="field">Название дисциплины
-                  <input value={newDisc.name} onChange={e => setNewDisc({ ...newDisc, name: e.target.value })} placeholder="Гражданское право" />
-                </label>
+                <div className="field" style={{ position: "relative" }}>
+                  <span>Название дисциплины</span>
+                  <input
+                    value={newDisc.name}
+                    onChange={e => setNewDisc({ ...newDisc, name: e.target.value })}
+                    onFocus={() => setDiscNameFocused(true)}
+                    onBlur={() => setTimeout(() => setDiscNameFocused(false), 120)}
+                    placeholder="Гражданское право"
+                    autoComplete="off"
+                    list="discipline-name-list"
+                  />
+                  <datalist id="discipline-name-list">
+                    {uniqueDisciplineNames.map(n => <option key={n} value={n} />)}
+                  </datalist>
+                  {discNameFocused && discNameSuggestions.length > 0 && (
+                    <div className="suggest-dropdown">
+                      {discNameSuggestions.map(s => (
+                        <div
+                          key={s}
+                          className="suggest-item"
+                          onMouseDown={e => {
+                            e.preventDefault();
+                            setNewDisc(prev => ({ ...prev, name: s }));
+                            setDiscNameFocused(false);
+                          }}
+                        >
+                          {s}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <label className="field">Всего лекций (за период)
                   <input type="number" min="0" value={newDisc.totalLectures} onChange={e => setNewDisc({ ...newDisc, totalLectures: e.target.value })} />
                 </label>
@@ -1839,7 +1919,7 @@ function App() {
                     <label className="field">Преподаватель лекций
                       <select value={newDisc.lecTeacherId} onChange={e => setNewDisc({ ...newDisc, lecTeacherId: e.target.value })}>
                         <option value="">—</option>
-                        {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        {sortedTeachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>
                     </label>
                   </div>
@@ -1864,7 +1944,7 @@ function App() {
                     <label className="field">Преподаватель семинаров
                       <select value={newDisc.semTeacherId} onChange={e => setNewDisc({ ...newDisc, semTeacherId: e.target.value })}>
                         <option value="">—</option>
-                        {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        {sortedTeachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>
                     </label>
                   </div>
@@ -1880,7 +1960,7 @@ function App() {
           <div className="card">
             <h3>Дисциплины ({config.disciplines.length})</h3>
             <div className="item-list">
-              {config.disciplines.map(d => {
+              {sortedDisciplines.map(d => {
                 const grp = config.groups.find(g => g.id === d.groupId);
                 const lt = config.teachers.find(t => t.id === d.lecTeacherId);
                 const st = config.teachers.find(t => t.id === d.semTeacherId);
@@ -1914,7 +1994,7 @@ function App() {
                     <div className="form-grid" style={{ marginTop: 6 }}>
                       <label className="field">Группа
                         <select value={d.groupId} onChange={e => updateDiscipline(d.id, { groupId: e.target.value })}>
-                          {config.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                          {sortedGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                         </select>
                       </label>
                       <label className="field">Название
@@ -1942,7 +2022,7 @@ function App() {
                       <label className="field">Лектор
                         <select value={d.lecTeacherId} onChange={e => updateDiscipline(d.id, { lecTeacherId: e.target.value })}>
                           <option value="">—</option>
-                          {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                          {sortedTeachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                       </label>
                       <label className="field">
@@ -1961,7 +2041,7 @@ function App() {
                       <label className="field">Семинарист
                         <select value={d.semTeacherId} onChange={e => updateDiscipline(d.id, { semTeacherId: e.target.value })}>
                           <option value="">—</option>
-                          {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                          {sortedTeachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                       </label>
                     </div>
@@ -2025,12 +2105,12 @@ function App() {
             <div className="modal-body">
               <div style={{ marginBottom: 8 }}><b>Группы:</b></div>
               <div className="days-row" style={{ marginBottom: 8 }}>
-                <button className="act-btn" onClick={() => setExportGroupIds(config.groups.map(g => g.id))}>Все</button>
+                <button className="act-btn" onClick={() => setExportGroupIds(sortedGroups.map(g => g.id))}>Все</button>
                 <button className="act-btn" onClick={() => setExportGroupIds([])}>Снять</button>
                 <button className="act-btn" onClick={() => setExportGroupIds(selectedGroupIds)}>Текущий выбор</button>
               </div>
               <div className="days-row" style={{ marginBottom: 12 }}>
-                {config.groups.map(g => (
+                {sortedGroups.map(g => (
                   <label key={g.id} className="day-chip">
                     <input
                       type="checkbox"
@@ -2097,3 +2177,10 @@ ReactDOM.createRoot(document.getElementById("root")).render(<App />);
 </script>
 </body>
 </html>
+```
+
+### Что проверить после обновления
+1. **Вкладка «Преподаватели»** и все выпадающие списки (в расписании, в дисциплинах) теперь отсортированы по ФИО по алфавиту.
+2. **Вкладка «Дисциплины»** — список дисциплин идёт по алфавиту; внутри карточек селекты преподавателей и групп тоже упорядочены.
+3. **Форма «Добавить дисциплину»** — при вводе названия (например, «Крим…») под полем появляется список ранее использованных названий, а также работает нативное автодополнение. Клик по подсказке подставляет название.
+4. **Выгрузка** Word/PDF и порядок групп в списках/чекбоксах — по алфавиту; внутри ячеек дисциплины также сортируются по названию.
