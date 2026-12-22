@@ -291,8 +291,6 @@ function getGroupCalendar(group) {
       });
     }
 
-    const sat = new Date(monday);
-    sat.setDate(monday.getDate() + 5);
     const rangeLabel = `${formatDateShort(days[0].date)}–${formatDateShort(days[5].date)}.${days[5].date.getFullYear()}`;
 
     allWeeks.push({
@@ -441,6 +439,7 @@ function normalizeConfig(cfg) {
   if (!cfg || !Array.isArray(cfg.groups) || !Array.isArray(cfg.teachers) || !Array.isArray(cfg.disciplines)) {
     return buildDefaultConfig();
   }
+
   const groups = cfg.groups.map(g => ({
     id: g.id || uid("g"),
     name: g.name || "Группа",
@@ -465,18 +464,32 @@ function normalizeConfig(cfg) {
     return { id: t.id || uid("t"), name: t.name || "Преподаватель", daySlots: fallback };
   });
 
-  const disciplines = cfg.disciplines.map(d => ({
-    ...d,
-    id: d.id || uid("d"),
-    totalLectures: Math.max(0, Number(d.totalLectures) || 0),
-    totalSeminars: Math.max(0, Number(d.totalSeminars) || 0),
-    lecRate: Math.max(0, Number(d.lecRate) || 0),
-    semRate: Math.max(0, Number(d.semRate) || 0),
-    lecMode: d.lecMode || "weekly",
-    semMode: d.semMode || "weekly",
-    lecTeacherId: d.lecTeacherId || "",
-    semTeacherId: d.semTeacherId || ""
-  }));
+  const groupIds = new Set(groups.map(g => g.id));
+  const teacherIds = new Set(teachers.map(t => t.id));
+
+  const disciplines = cfg.disciplines.map(d => {
+    let groupId = d.groupId;
+    if (!groupId || !groupIds.has(groupId)) {
+      groupId = groups.length ? groups[0].id : "";
+    }
+    const lecTeacherId = d.lecTeacherId && teacherIds.has(d.lecTeacherId) ? d.lecTeacherId : "";
+    const semTeacherId = d.semTeacherId && teacherIds.has(d.semTeacherId) ? d.semTeacherId : "";
+
+    return {
+      ...d,
+      id: d.id || uid("d"),
+      groupId,
+      name: d.name || "Дисциплина",
+      totalLectures: Math.max(0, Number(d.totalLectures) || 0),
+      totalSeminars: Math.max(0, Number(d.totalSeminars) || 0),
+      lecRate: Math.max(1, Math.round(Number(d.lecRate) || 1)),
+      semRate: Math.max(1, Math.round(Number(d.semRate) || 1)),
+      lecMode: ["weekly", "biweekly", "none"].includes(d.lecMode) ? d.lecMode : "weekly",
+      semMode: ["weekly", "biweekly", "none"].includes(d.semMode) ? d.semMode : "weekly",
+      lecTeacherId,
+      semTeacherId
+    };
+  });
 
   return { groups, teachers, disciplines };
 }
@@ -543,12 +556,16 @@ function buildSessions(config) {
 
   config.disciplines.forEach(d => {
     const g = groupsMap[d.groupId];
-    if (!g) return;
+    if (!g) {
+      issues.push(`Дисциплина «${d.name}»: не найдена группа (ID ${d.groupId || "—"}). Выберите группу заново.`);
+      return;
+    }
     const cal = calendars[d.groupId];
     const studyWeeks = cal && cal.valid ? cal.studyWeeks : [];
 
     if (!cal || !cal.valid) {
       issues.push(`Группа «${g.name}»: некорректный период обучения (${d.name}).`);
+      return;
     }
     if (studyWeeks.length === 0) {
       if ((d.totalLectures > 0 && d.lecMode !== "none") || (d.totalSeminars > 0 && d.semMode !== "none")) {
@@ -557,16 +574,14 @@ function buildSessions(config) {
       return;
     }
 
-    // ЛЕКЦИИ
     const totalLec = Math.max(0, Number(d.totalLectures) || 0);
     if (d.lecMode !== "none" && totalLec > 0) {
       const t = teachersMap[d.lecTeacherId];
       if (!t) {
         issues.push(`Дисциплина «${d.name}» (${g.name}): указано ${totalLec} лекц., но не выбран преподаватель лекций — лекции пропущены.`);
       } else {
-        let rate = Number(d.lecRate);
-        if (!Number.isFinite(rate) || rate <= 0) rate = 1;
-        rate = Math.min(6, Math.max(1, Math.round(rate)));
+        let rate = Math.max(1, Math.round(Number(d.lecRate) || 1));
+        rate = Math.min(6, rate);
 
         const created = distributeSessions({
           total: totalLec, rate, mode: d.lecMode, studyWeeks,
@@ -594,16 +609,14 @@ function buildSessions(config) {
       }
     }
 
-    // СЕМИНАРЫ
     const totalSem = Math.max(0, Number(d.totalSeminars) || 0);
     if (d.semMode !== "none" && totalSem > 0) {
       const t = teachersMap[d.semTeacherId];
       if (!t) {
         issues.push(`Дисциплина «${d.name}» (${g.name}): указано ${totalSem} семин., но не выбран преподаватель семинаров — семинары пропущены.`);
       } else {
-        let rate = Number(d.semRate);
-        if (!Number.isFinite(rate) || rate <= 0) rate = 1;
-        rate = Math.min(6, Math.max(1, Math.round(rate)));
+        let rate = Math.max(1, Math.round(Number(d.semRate) || 1));
+        rate = Math.min(6, rate);
 
         const created = distributeSessions({
           total: totalSem, rate, mode: d.semMode, studyWeeks,
@@ -1171,9 +1184,6 @@ function buildExportHtml(config, assignments, sessions, calendars, filterGroupId
   }
 
   function renderSummaryTable(group) {
-    const cal = calendars[group.id];
-    const studyWeeks = cal && cal.valid ? cal.studyWeeks : [];
-
     const grouped = {};
     sessions.forEach(s => {
       if (s.groupId !== group.id) return;
@@ -1187,7 +1197,6 @@ function buildExportHtml(config, assignments, sessions, calendars, filterGroupId
 
     const cellMap = {};
     Object.values(grouped).forEach(item => {
-      // группируем по (day, slot) внутри одной дисциплины/типа, объединяя недели
       const byCell = {};
       item.cells.forEach(c => {
         const ck = `${c.day}_${c.slot}`;
@@ -1296,7 +1305,7 @@ function App() {
   const [viewGroup, setViewGroup] = useState("all");
   const [viewTeacher, setViewTeacher] = useState("all");
 
-  const [weekMode, setWeekMode] = useState("single"); // "single" | "summary"
+  const [weekMode, setWeekMode] = useState("single");
   const [selectedMonday, setSelectedMonday] = useState("");
 
   const [solving, setSolving] = useState(false);
@@ -1306,7 +1315,6 @@ function App() {
   const [summaryModal, setSummaryModal] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  // Формы добавления
   const [newGroup, setNewGroup] = useState({
     name: "",
     allowedDays: [true, true, true, true, true, false],
@@ -1351,24 +1359,27 @@ function App() {
   }, [assignments]);
 
   useEffect(() => {
-    if (newDisc.groupId === "" && config.groups.length > 0) {
+    if (!config.groups.length) return;
+    if (!config.groups.some(g => g.id === newDisc.groupId)) {
       setNewDisc(prev => ({ ...prev, groupId: config.groups[0].id }));
     }
-  }, [config.groups]);
+  }, [config.groups, newDisc.groupId]);
 
   useEffect(() => {
-    if (newDisc.lecTeacherId === "" && config.teachers.length > 0) {
-      setNewDisc(prev => ({
-        ...prev,
-        lecTeacherId: config.teachers[0].id,
-        semTeacherId: config.teachers[0].id
-      }));
-    }
+    if (!config.teachers.length) return;
+    const ids = new Set(config.teachers.map(t => t.id));
+    setNewDisc(prev => {
+      let { lecTeacherId, semTeacherId } = prev;
+      let changed = false;
+      if (!ids.has(lecTeacherId)) { lecTeacherId = config.teachers[0].id; changed = true; }
+      if (!ids.has(semTeacherId)) { semTeacherId = config.teachers[0].id; changed = true; }
+      return changed ? { ...prev, lecTeacherId, semTeacherId } : prev;
+    });
   }, [config.teachers]);
 
   function showNotice(msg) {
     setNotice(msg);
-    setTimeout(() => setNotice(null), 3500);
+    setTimeout(() => setNotice(null), 4000);
   }
 
   const { sessions, issues, calendars } = useMemo(() => buildSessions(config), [config]);
@@ -1377,7 +1388,6 @@ function App() {
     [config, assignments, sessions, calendars]
   );
 
-  // Доступные учебные недели для выбора
   const availableWeeks = useMemo(() => {
     if (viewGroup !== "all") {
       const cal = calendars[viewGroup];
@@ -1428,7 +1438,6 @@ function App() {
     ? availableWeeks.findIndex(w => w.mondayISO === currentWeek.mondayISO)
     : -1;
 
-  // Отображаемые занятия
   const displaySessions = useMemo(() => {
     return sessions.filter(s => {
       if (viewGroup !== "all" && s.groupId !== viewGroup) return false;
@@ -1441,7 +1450,6 @@ function App() {
     });
   }, [sessions, viewGroup, viewTeacher, weekMode, currentWeek]);
 
-  // Карта ячеек
   const cellMap = useMemo(() => {
     const map = {};
     if (weekMode === "single") {
@@ -1453,7 +1461,6 @@ function App() {
         map[key].push({ type: "single", session: s, assignment: a });
       });
     } else {
-      // summary: группируем одинаковые занятия по (day, slot) внутри дисциплины/группы/преподавателя/типа
       const grouped = {};
       displaySessions.forEach(s => {
         const a = assignments[s.id];
@@ -1494,7 +1501,6 @@ function App() {
     return map;
   }, [displaySessions, assignments, weekMode]);
 
-  // Даты в заголовках дней (только для режима конкретной недели)
   const dayDateLabels = useMemo(() => {
     if (weekMode !== "single" || !currentWeek) return Array(6).fill("");
     return DAYS.map((_, i) => {
@@ -1509,7 +1515,7 @@ function App() {
   async function handleGenerate() {
     if (solving) return;
     if (sessions.length === 0) {
-      showNotice("Нет занятий для размещения: проверьте количество лекций/семинаров, преподавателей и режимы.");
+      showNotice("Нет занятий для размещения. Проверьте предупреждения ниже: группы, преподаватели, режимы и количество пар.");
       return;
     }
     setSolving(true);
@@ -1574,7 +1580,6 @@ function App() {
     tryMoveSession(selectedSessionId, day, slot);
   }
 
-  /* CRUD групп */
   function addGroup(e) {
     e.preventDefault();
     if (!newGroup.name.trim()) return;
@@ -1607,7 +1612,6 @@ function App() {
     }));
   }
 
-  /* CRUD преподавателей */
   function addTeacher(e) {
     e.preventDefault();
     if (!newTeacher.name.trim()) return;
@@ -1640,19 +1644,26 @@ function App() {
     }));
   }
 
-  /* CRUD дисциплин */
   function addDiscipline(e) {
     e.preventDefault();
-    if (!newDisc.name.trim() || !newDisc.groupId) return;
+    if (!newDisc.name.trim()) return;
+    let groupId = newDisc.groupId;
+    if (!config.groups.some(g => g.id === groupId)) {
+      groupId = config.groups[0]?.id || "";
+    }
+    if (!groupId) {
+      showNotice("Сначала добавьте хотя бы одну группу.");
+      return;
+    }
     const d = {
       id: uid("d"),
-      groupId: newDisc.groupId,
+      groupId,
       name: newDisc.name.trim(),
       totalLectures: Math.max(0, Number(newDisc.totalLectures) || 0),
       totalSeminars: Math.max(0, Number(newDisc.totalSeminars) || 0),
-      lecRate: Math.max(0, Number(newDisc.lecRate) || 0),
+      lecRate: Math.max(1, Math.round(Number(newDisc.lecRate) || 1)),
       lecMode: newDisc.lecMode,
-      semRate: Math.max(0, Number(newDisc.semRate) || 0),
+      semRate: Math.max(1, Math.round(Number(newDisc.semRate) || 1)),
       semMode: newDisc.semMode,
       lecTeacherId: newDisc.lecTeacherId,
       semTeacherId: newDisc.semTeacherId
@@ -1777,7 +1788,6 @@ function App() {
 
   const hasSchedule = Object.keys(assignments).length > 0 && sessions.length > 0;
 
-  // Форматирование бейджа недель для сводного режима
   function summaryWeekBadge(item) {
     const list = item.sessions || [];
     if (!list.length) return "";
@@ -1788,7 +1798,6 @@ function App() {
       if (consecutive) return `нед. ${nums[0]}–${nums[nums.length - 1]}`;
       return `нед. ${nums.slice(0, 4).join(",")}${nums.length > 4 ? "…" : ""}`;
     } else {
-      // по датам (для всех групп)
       const dates = Array.from(new Set(list.map(s => {
         const cal = calendars[s.groupId];
         const sw = cal && cal.valid ? cal.studyWeeks[s.studyWeekIndex] : null;
@@ -1940,7 +1949,7 @@ function App() {
             <div className="warn-box no-print">
               <b>Предупреждения по настройкам:</b>
               <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                {issues.slice(0, 8).map((w, i) => <li key={i}>{w}</li>)}
+                {issues.slice(0, 10).map((w, i) => <li key={i}>{w}</li>)}
               </ul>
             </div>
           )}
@@ -2082,7 +2091,7 @@ function App() {
             <div className="card" style={{ textAlign: "center", marginTop: 12 }}>
               <h3>Нет занятий для расписания</h3>
               <div className="muted" style={{ marginBottom: 10 }}>
-                На вкладке «Дисциплины» укажите «Всего лекций/семинаров» больше 0, выберите преподавателей и режим (каждую неделю / раз в 2 недели).
+                Проверьте предупреждения выше. Обычно причина: не выбрана группа у дисциплины, не выбран преподаватель лекций/семинаров, либо «Всего лекций/семинаров» = 0.
               </div>
               <button className="act-btn" onClick={() => setTab("disciplines")}>Перейти к дисциплинам</button>
             </div>
@@ -2266,8 +2275,16 @@ function App() {
                 <div className="item-card">
                   <div className="item-title" style={{ marginBottom: 6 }}>Лекции</div>
                   <div className="form-grid">
-                    <label className="field">В неделю (0 = авто 1)
-                      <input type="number" min="0" max="6" value={newDisc.lecRate} onChange={e => setNewDisc({ ...newDisc, lecRate: e.target.value })} />
+                    <label className="field">
+                      {newDisc.lecMode === "biweekly" ? "Пар за 2 недели" : newDisc.lecMode === "none" ? "—" : "Пар в неделю"}
+                      <input
+                        type="number"
+                        min="1"
+                        max="6"
+                        disabled={newDisc.lecMode === "none"}
+                        value={newDisc.lecRate}
+                        onChange={e => setNewDisc({ ...newDisc, lecRate: Math.max(1, Math.min(6, Number(e.target.value) || 1)) })}
+                      />
                     </label>
                     <label className="field">Периодичность
                       <select value={newDisc.lecMode} onChange={e => setNewDisc({ ...newDisc, lecMode: e.target.value })}>
@@ -2288,8 +2305,16 @@ function App() {
                 <div className="item-card">
                   <div className="item-title" style={{ marginBottom: 6 }}>Семинары</div>
                   <div className="form-grid">
-                    <label className="field">В неделю (0 = авто 1)
-                      <input type="number" min="0" max="6" value={newDisc.semRate} onChange={e => setNewDisc({ ...newDisc, semRate: e.target.value })} />
+                    <label className="field">
+                      {newDisc.semMode === "biweekly" ? "Пар за 2 недели" : newDisc.semMode === "none" ? "—" : "Пар в неделю"}
+                      <input
+                        type="number"
+                        min="1"
+                        max="6"
+                        disabled={newDisc.semMode === "none"}
+                        value={newDisc.semRate}
+                        onChange={e => setNewDisc({ ...newDisc, semRate: Math.max(1, Math.min(6, Number(e.target.value) || 1)) })}
+                      />
                     </label>
                     <label className="field">Периодичность
                       <select value={newDisc.semMode} onChange={e => setNewDisc({ ...newDisc, semMode: e.target.value })}>
@@ -2336,8 +2361,9 @@ function App() {
                         <div className="item-meta">
                           Лектор: {lt ? lt.name : "—"} · Семинарист: {st ? st.name : "—"}
                         </div>
-                        {(needLecTeacher || needSemTeacher) && (
+                        {(needLecTeacher || needSemTeacher || !grp) && (
                           <div className="item-meta" style={{ color: "#e3b341" }}>
+                            {!grp ? "Группа не найдена — выберите её ниже. " : ""}
                             {needLecTeacher ? "Не выбран преподаватель лекций. " : ""}
                             {needSemTeacher ? "Не выбран преподаватель семинаров." : ""}
                           </div>
@@ -2361,8 +2387,16 @@ function App() {
                       <label className="field">Всего семинаров
                         <input type="number" value={d.totalSeminars} onChange={e => updateDiscipline(d.id, { totalSeminars: Math.max(0, Number(e.target.value) || 0) })} />
                       </label>
-                      <label className="field">Лекц. в неделю (0 = авто 1)
-                        <input type="number" min="0" max="6" value={d.lecRate} onChange={e => updateDiscipline(d.id, { lecRate: Math.max(0, Number(e.target.value) || 0) })} />
+                      <label className="field">
+                        {d.lecMode === "biweekly" ? "Лекц. за 2 недели" : d.lecMode === "none" ? "Лекции: —" : "Лекц. в неделю"}
+                        <input
+                          type="number"
+                          min="1"
+                          max="6"
+                          disabled={d.lecMode === "none"}
+                          value={d.lecRate}
+                          onChange={e => updateDiscipline(d.id, { lecRate: Math.max(1, Math.min(6, Number(e.target.value) || 1)) })}
+                        />
                       </label>
                       <label className="field">Режим лекций
                         <select value={d.lecMode} onChange={e => updateDiscipline(d.id, { lecMode: e.target.value })}>
@@ -2377,8 +2411,16 @@ function App() {
                           {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                       </label>
-                      <label className="field">Семин. в неделю (0 = авто 1)
-                        <input type="number" min="0" max="6" value={d.semRate} onChange={e => updateDiscipline(d.id, { semRate: Math.max(0, Number(e.target.value) || 0) })} />
+                      <label className="field">
+                        {d.semMode === "biweekly" ? "Семин. за 2 недели" : d.semMode === "none" ? "Семинары: —" : "Семин. в неделю"}
+                        <input
+                          type="number"
+                          min="1"
+                          max="6"
+                          disabled={d.semMode === "none"}
+                          value={d.semRate}
+                          onChange={e => updateDiscipline(d.id, { semRate: Math.max(1, Math.min(6, Number(e.target.value) || 1)) })}
+                        />
                       </label>
                       <label className="field">Режим семинаров
                         <select value={d.semMode} onChange={e => updateDiscipline(d.id, { semMode: e.target.value })}>
