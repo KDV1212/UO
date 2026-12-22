@@ -65,8 +65,9 @@
   .tt-table th, .tt-table td { border: 1px solid #21262d; padding: 4px; vertical-align: top; }
   .tt-th-day { background: #161b22; color: #e6edf3; font-size: 12px; padding: 7px 4px; text-align: center; }
   .tt-th-day-date { display: block; font-size: 10px; color: #8b949e; font-weight: 400; margin-top: 2px; }
+  .tt-th-day-holiday { color: #f0883e; }
   .tt-th-slot { background: #161b22; color: #8b949e; font-size: 11px; width: 92px; text-align: center; line-height: 1.3; }
-  .tt-cell { min-height: 68px; height: 68px; background: #0d1117; cursor: pointer; position: relative; }
+  .tt-cell { min-height: 72px; height: 72px; background: #0d1117; cursor: pointer; position: relative; }
   .tt-cell:hover { background: #111820; }
   .session-card { background: #161b22; border: 1px solid #30363d; border-left: 3px solid #58a6ff;
                   border-radius: 5px; padding: 4px 6px; margin-bottom: 3px; font-size: 11px;
@@ -104,14 +105,15 @@
                         padding: 3px 5px; border-radius: 4px; font-size: 11px; }
   .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex;
               align-items: center; justify-content: center; padding: 16px; z-index: 200; }
-  .modal { background: #161b22; border: 1px solid #30363d; border-radius: 12px; max-width: 520px; width: 100%; }
+  .modal { background: #161b22; border: 1px solid #30363d; border-radius: 12px; max-width: 620px; width: 100%; }
   .modal-header { padding: 14px 18px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; }
   .modal-header h2 { margin: 0; font-size: 17px; }
-  .modal-body { padding: 16px 18px; font-size: 13px; line-height: 1.55; }
+  .modal-body { padding: 16px 18px; font-size: 13px; line-height: 1.55; max-height: 70vh; overflow-y: auto; }
   .modal-close { background: none; border: none; color: #8b949e; font-size: 24px; cursor: pointer; }
   .muted { color: #6e7681; font-size: 12px; }
   .author-credit { margin-top: 20px; padding: 10px 4px 2px; border-top: 1px solid #21262d;
                    text-align: center; font-size: 11px; color: #6e7681; }
+  .week-nav { display: inline-flex; align-items: center; gap: 6px; }
   @media print {
     .no-print { display: none !important; }
     body { background: #fff; color: #000; }
@@ -147,6 +149,31 @@ function uid(prefix = "id") {
   return prefix + "_" + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
 }
 
+function clampSlot(n, def = 0) {
+  const x = Number(n);
+  if (!Number.isFinite(x)) return def;
+  return Math.max(0, Math.min(5, Math.round(x)));
+}
+
+function sanitizeDaySlots(daySlots) {
+  const arr = Array.isArray(daySlots) ? daySlots : [];
+  return Array.from({ length: 6 }, (_, i) => {
+    const d = arr[i] || {};
+    let start = clampSlot(d.start, 0);
+    let end = clampSlot(d.end, 5);
+    if (start > end) { const tmp = start; start = end; end = tmp; }
+    return { enabled: Boolean(d.enabled), start, end };
+  });
+}
+
+function makeDefaultDaySlots(enabledArr, start = 0, end = 5) {
+  return Array.from({ length: 6 }, (_, i) => ({
+    enabled: Boolean(enabledArr && enabledArr[i]),
+    start: clampSlot(start, 0),
+    end: clampSlot(end, 5)
+  }));
+}
+
 /* ============================================================
    КАЛЕНДАРЬ И ПРАЗДНИКИ РФ
    ============================================================ */
@@ -176,10 +203,15 @@ function formatDateRU(iso) {
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
 }
 
+function formatDateShort(d) {
+  if (!d) return "";
+  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
 function isOfficialRussianHoliday(d) {
   const m = d.getMonth() + 1;
   const day = d.getDate();
-  if (m === 1 && day >= 1 && day <= 8) return true; // Новогодние каникулы + Рождество
+  if (m === 1 && day >= 1 && day <= 8) return true;
   if (m === 2 && day === 23) return true;
   if (m === 3 && day === 8) return true;
   if (m === 5 && day === 1) return true;
@@ -193,14 +225,16 @@ function isCustomHoliday(d, customStr) {
   if (!customStr || !customStr.trim()) return false;
   const iso = toISO(d);
   const ru = formatDateRU(iso);
-  const parts = customStr.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+  const parts = String(customStr).split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
   return parts.some(p => p === iso || p === ru);
 }
 
 function getGroupCalendar(group) {
   const start = parseDateISO(group.startDate);
   const end = parseDateISO(group.endDate);
-  const allowed = group.allowedDays || [true, true, true, true, true, false];
+  const allowed = Array.isArray(group.allowedDays) && group.allowedDays.length === 6
+    ? group.allowedDays
+    : [true, true, true, true, true, false];
   const custom = group.customHolidays || "";
 
   if (!start || !end || end < start) {
@@ -208,93 +242,92 @@ function getGroupCalendar(group) {
       valid: false,
       message: "Укажите корректные даты начала и окончания курса",
       totalWeeks: 0,
-      studyWeeks: 0,
-      holidays: [],
-      weekDates: { 0: null, 1: null },
-      weekStartDates: []
+      studyWeeks: [],
+      allWeeks: [],
+      holidays: []
     };
   }
 
-  // Разбиваем по неделям (начиная с понедельника недели старта)
-  const firstDay = new Date(start);
-  const dow = (firstDay.getDay() + 6) % 7; // 0=Пн ... 6=Вс
-  const firstMonday = new Date(firstDay);
-  firstMonday.setDate(firstDay.getDate() - dow);
+  const firstMonday = new Date(start);
+  const dow = (firstMonday.getDay() + 6) % 7;
+  firstMonday.setDate(firstMonday.getDate() - dow);
 
-  const weekStartDates = [];
+  const allWeeks = [];
+  const holidays = [];
   let cur = new Date(firstMonday);
+  let calendarWeekIndex = 0;
   let guard = 0;
-  while (cur <= end && guard < 60) {
-    weekStartDates.push(new Date(cur));
+
+  while (cur <= end && guard < 80) {
+    const monday = new Date(cur);
+    const days = [];
+    let hasStudyDay = false;
+
+    for (let d = 0; d < 6; d++) {
+      const dt = new Date(monday);
+      dt.setDate(monday.getDate() + d);
+      const iso = toISO(dt);
+      const ru = formatDateRU(iso);
+      const inPeriod = dt >= start && dt <= end;
+      const allowedDay = Boolean(allowed[d]);
+      const offHoliday = isOfficialRussianHoliday(dt);
+      const offCustom = isCustomHoliday(dt, custom);
+      const isOff = offHoliday || offCustom;
+      const valid = inPeriod && allowedDay && !isOff;
+
+      if (inPeriod && allowedDay && isOff) {
+        holidays.push({
+          date: iso, ru,
+          reason: offHoliday ? "праздник РФ" : "доп. нерабочий",
+          dayIdx: d
+        });
+      }
+      if (valid) hasStudyDay = true;
+
+      days.push({
+        dayIdx: d, date: dt, iso, ru,
+        inPeriod, allowedDay, isOff, valid,
+        holidayReason: offHoliday ? "праздник РФ" : offCustom ? "доп. нерабочий" : ""
+      });
+    }
+
+    const sat = new Date(monday);
+    sat.setDate(monday.getDate() + 5);
+    const rangeLabel = `${formatDateShort(days[0].date)}–${formatDateShort(days[5].date)}.${days[5].date.getFullYear()}`;
+
+    allWeeks.push({
+      calendarWeekIndex,
+      mondayISO: toISO(monday),
+      mondayDate: monday,
+      days,
+      hasStudyDay,
+      rangeLabel
+    });
+
     cur.setDate(cur.getDate() + 7);
+    calendarWeekIndex++;
     guard++;
   }
 
-  const holidays = [];
-  const weekDates = { 0: null, 1: null };
-  let studyWeeks = 0;
-
-  weekStartDates.forEach((mon, idx) => {
-    let studyDaysInWeek = 0;
-    let firstStudyDate = null;
-    let lastStudyDate = null;
-
-    for (let dIdx = 0; dIdx < 6; dIdx++) {
-      if (!allowed[dIdx]) continue;
-      const dt = new Date(mon);
-      dt.setDate(mon.getDate() + dIdx);
-      if (dt < start || dt > end) continue;
-
-      const off = isOfficialRussianHoliday(dt) || isCustomHoliday(dt, custom);
-      if (off) {
-        holidays.push({
-          date: toISO(dt),
-          label: formatDateRU(toISO(dt)),
-          reason: isOfficialRussianHoliday(dt) ? "праздник РФ" : "доп. нерабочий"
-        });
-      } else {
-        studyDaysInWeek++;
-        if (!firstStudyDate) firstStudyDate = new Date(dt);
-        lastStudyDate = new Date(dt);
-      }
-    }
-
-    if (studyDaysInWeek > 0) {
-      studyWeeks++;
-      const parity = idx % 2; // 0 = Неделя 1, 1 = Неделя 2
-      if (!weekDates[parity]) {
-        weekDates[parity] = {
-          weekIndex: idx,
-          monday: toISO(mon),
-          start: toISO(firstStudyDate),
-          end: toISO(lastStudyDate),
-          label: `${formatDateRU(toISO(firstStudyDate))} – ${formatDateRU(toISO(lastStudyDate))}`
-        };
-      }
-    }
-  });
+  const studyWeeks = allWeeks.filter(w => w.hasStudyDay).map((w, idx) => ({
+    ...w,
+    studyWeekIndex: idx
+  }));
 
   return {
     valid: true,
-    totalWeeks: weekStartDates.length,
+    totalWeeks: allWeeks.length,
     studyWeeks,
+    allWeeks,
     holidays,
-    weekDates,
-    weekStartDates
+    startDate: group.startDate,
+    endDate: group.endDate
   };
 }
 
 /* ============================================================
-   ДЕМО-КОНФИГУРАЦИЯ (новый формат)
+   ДЕМО-КОНФИГУРАЦИЯ
    ============================================================ */
-function makeDefaultDaySlots(enabledArr, start, end) {
-  return Array.from({ length: 6 }, (_, i) => ({
-    enabled: Boolean(enabledArr && enabledArr[i]),
-    start: start ?? 0,
-    end: end ?? 5
-  }));
-}
-
 function buildDefaultConfig() {
   const g1 = {
     id: "g1", name: "Ю-11",
@@ -323,58 +356,23 @@ function buildDefaultConfig() {
 
   const t1 = {
     id: "t1", name: "Иванов И.И.",
-    daySlots: [
-      { enabled: true, start: 0, end: 3 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 0, end: 3 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 0, end: 3 },
-      { enabled: false, start: 0, end: 5 }
-    ]
+    daySlots: makeDefaultDaySlots([true, false, true, false, true, false], 0, 3)
   };
   const t2 = {
     id: "t2", name: "Петрова Е.С.",
-    daySlots: [
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 1, end: 4 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 1, end: 4 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: false, start: 0, end: 5 }
-    ]
+    daySlots: makeDefaultDaySlots([false, true, false, true, false, false], 1, 4)
   };
   const t3 = {
     id: "t3", name: "Сидоров А.В.",
-    daySlots: [
-      { enabled: true, start: 0, end: 2 },
-      { enabled: true, start: 0, end: 2 },
-      { enabled: true, start: 0, end: 2 },
-      { enabled: true, start: 0, end: 2 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: false, start: 0, end: 5 }
-    ]
+    daySlots: makeDefaultDaySlots([true, true, true, true, false, false], 0, 2)
   };
   const t4 = {
     id: "t4", name: "Козлова Н.В.",
-    daySlots: [
-      { enabled: false, start: 0, end: 5 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 2, end: 5 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 2, end: 5 },
-      { enabled: false, start: 0, end: 5 }
-    ]
+    daySlots: makeDefaultDaySlots([false, false, true, false, true, false], 2, 5)
   };
   const t5 = {
     id: "t5", name: "Смирнов П.П.",
-    daySlots: [
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 0, end: 4 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: false, start: 0, end: 5 },
-      { enabled: true, start: 0, end: 4 },
-      { enabled: false, start: 0, end: 5 }
-    ]
+    daySlots: makeDefaultDaySlots([false, true, false, false, true, false], 0, 4)
   };
 
   const disciplines = [
@@ -439,88 +437,208 @@ function buildDefaultConfig() {
   return { groups: [g1, g2, g3], teachers: [t1, t2, t3, t4, t5], disciplines };
 }
 
-/* Миграция старой конфигурации */
 function normalizeConfig(cfg) {
-  if (!cfg || !cfg.groups || !cfg.teachers || !cfg.disciplines) return buildDefaultConfig();
+  if (!cfg || !Array.isArray(cfg.groups) || !Array.isArray(cfg.teachers) || !Array.isArray(cfg.disciplines)) {
+    return buildDefaultConfig();
+  }
   const groups = cfg.groups.map(g => ({
-    ...g,
+    id: g.id || uid("g"),
+    name: g.name || "Группа",
     allowedDays: Array.isArray(g.allowedDays) && g.allowedDays.length === 6
-      ? g.allowedDays
+      ? g.allowedDays.map(Boolean)
       : [true, true, true, true, true, false],
+    maxPerDay: Math.max(1, Math.min(6, Number(g.maxPerDay) || 4)),
     startDate: g.startDate || "2026-02-02",
     endDate: g.endDate || "2026-05-31",
     customHolidays: g.customHolidays || ""
   }));
+
   const teachers = cfg.teachers.map(t => {
     if (Array.isArray(t.daySlots) && t.daySlots.length === 6) {
-      return { ...t, daySlots: t.daySlots };
+      return { id: t.id || uid("t"), name: t.name || "Преподаватель", daySlots: sanitizeDaySlots(t.daySlots) };
     }
     const fallback = makeDefaultDaySlots(
       Array.isArray(t.allowedDays) ? t.allowedDays : [true, true, true, true, true, false],
-      Number.isFinite(t.slotStart) ? t.slotStart : 0,
-      Number.isFinite(t.slotEnd) ? t.slotEnd : 5
+      Number.isFinite(Number(t.slotStart)) ? Number(t.slotStart) : 0,
+      Number.isFinite(Number(t.slotEnd)) ? Number(t.slotEnd) : 5
     );
-    const { allowedDays, slotStart, slotEnd, ...rest } = t;
-    return { ...rest, daySlots: fallback };
+    return { id: t.id || uid("t"), name: t.name || "Преподаватель", daySlots: fallback };
   });
-  return { groups, teachers, disciplines: cfg.disciplines };
+
+  const disciplines = cfg.disciplines.map(d => ({
+    ...d,
+    id: d.id || uid("d"),
+    totalLectures: Math.max(0, Number(d.totalLectures) || 0),
+    totalSeminars: Math.max(0, Number(d.totalSeminars) || 0),
+    lecRate: Math.max(0, Number(d.lecRate) || 0),
+    semRate: Math.max(0, Number(d.semRate) || 0),
+    lecMode: d.lecMode || "weekly",
+    semMode: d.semMode || "weekly",
+    lecTeacherId: d.lecTeacherId || "",
+    semTeacherId: d.semTeacherId || ""
+  }));
+
+  return { groups, teachers, disciplines };
 }
 
 /* ============================================================
-   ГЕНЕРАЦИЯ ЗАНЯТИЙ И ДОМЕНОВ
+   ГЕНЕРАЦИЯ ЗАНЯТИЙ (ПО КАЛЕНДАРНЫМ НЕДЕЛЯМ)
    ============================================================ */
+function distributeSessions({ total, rate, mode, studyWeeks, base }) {
+  const out = [];
+  let created = 0;
+  let seq = 0;
+
+  function pushForWeek(sw, weekIdxInList) {
+    for (let k = 0; k < rate && created < total; k++) {
+      out.push({
+        ...base,
+        id: `sess_${base.disciplineId}_${base.type}_${seq++}`,
+        studyWeekIndex: weekIdxInList,
+        mondayISO: sw.mondayISO,
+        calendarWeekIndex: sw.calendarWeekIndex,
+        weekLabel: `Неделя ${weekIdxInList + 1}`
+      });
+      created++;
+    }
+  }
+
+  if (mode === "weekly") {
+    for (let i = 0; i < studyWeeks.length && created < total; i++) {
+      pushForWeek(studyWeeks[i], i);
+    }
+    if (created < total && studyWeeks.length > 0) {
+      const lastIdx = studyWeeks.length - 1;
+      while (created < total) pushForWeek(studyWeeks[lastIdx], lastIdx);
+    }
+  } else if (mode === "biweekly") {
+    for (let i = 0; i < studyWeeks.length && created < total; i += 2) {
+      pushForWeek(studyWeeks[i], i);
+    }
+    if (created < total) {
+      for (let i = 1; i < studyWeeks.length && created < total; i += 2) {
+        pushForWeek(studyWeeks[i], i);
+      }
+    }
+    if (created < total && studyWeeks.length > 0) {
+      const lastIdx = studyWeeks.length - 1;
+      while (created < total) pushForWeek(studyWeeks[lastIdx], lastIdx);
+    }
+  }
+
+  return out;
+}
+
 function buildSessions(config) {
   const groupsMap = {};
   config.groups.forEach(g => { groupsMap[g.id] = g; });
   const teachersMap = {};
   config.teachers.forEach(t => { teachersMap[t.id] = t; });
 
+  const calendars = {};
+  config.groups.forEach(g => { calendars[g.id] = getGroupCalendar(g); });
+
   const sessions = [];
+  const issues = [];
+
   config.disciplines.forEach(d => {
     const g = groupsMap[d.groupId];
-    const gName = g ? g.name : "—";
+    if (!g) return;
+    const cal = calendars[d.groupId];
+    const studyWeeks = cal && cal.valid ? cal.studyWeeks : [];
 
-    if (d.lecTeacherId && d.lecMode && d.lecMode !== "none" && d.lecRate > 0) {
+    if (!cal || !cal.valid) {
+      issues.push(`Группа «${g.name}»: некорректный период обучения (${d.name}).`);
+    }
+    if (studyWeeks.length === 0) {
+      if ((d.totalLectures > 0 && d.lecMode !== "none") || (d.totalSeminars > 0 && d.semMode !== "none")) {
+        issues.push(`Дисциплина «${d.name}» (${g.name}): в периоде нет учебных недель.`);
+      }
+      return;
+    }
+
+    // ЛЕКЦИИ
+    const totalLec = Math.max(0, Number(d.totalLectures) || 0);
+    if (d.lecMode !== "none" && totalLec > 0) {
       const t = teachersMap[d.lecTeacherId];
-      for (let i = 0; i < d.lecRate; i++) {
-        sessions.push({
-          id: `sess_${d.id}_L_${i}`,
-          disciplineId: d.id,
-          disciplineName: d.name,
-          groupId: d.groupId,
-          groupName: gName,
-          teacherId: d.lecTeacherId,
-          teacherName: t ? t.name : "—",
-          type: "lecture",
-          repeat: d.lecMode,
-          totalCount: d.totalLectures
+      if (!t) {
+        issues.push(`Дисциплина «${d.name}» (${g.name}): указано ${totalLec} лекц., но не выбран преподаватель лекций — лекции пропущены.`);
+      } else {
+        let rate = Number(d.lecRate);
+        if (!Number.isFinite(rate) || rate <= 0) rate = 1;
+        rate = Math.min(6, Math.max(1, Math.round(rate)));
+
+        const created = distributeSessions({
+          total: totalLec, rate, mode: d.lecMode, studyWeeks,
+          base: {
+            disciplineId: d.id, disciplineName: d.name,
+            groupId: d.groupId, groupName: g.name,
+            teacherId: t.id, teacherName: t.name,
+            type: "lecture", totalCount: totalLec
+          }
         });
+        created.forEach(s => sessions.push(s));
+
+        if (d.lecMode === "weekly") {
+          const needWeeks = Math.ceil(totalLec / rate);
+          if (needWeeks > studyWeeks.length) {
+            issues.push(`Дисциплина «${d.name}» (${g.name}): лекций ${totalLec} при ${rate} в неделю требует ${needWeeks} нед., а в периоде ${studyWeeks.length} учебн. нед.`);
+          }
+        } else if (d.lecMode === "biweekly") {
+          const needActive = Math.ceil(totalLec / rate);
+          const maxActive = Math.ceil(studyWeeks.length / 2);
+          if (needActive > maxActive) {
+            issues.push(`Дисциплина «${d.name}» (${g.name}): лекций ${totalLec} раз в 2 недели при ${rate} требует ${needActive} активных нед., доступно ${maxActive}`);
+          }
+        }
       }
     }
 
-    if (d.semTeacherId && d.semMode && d.semMode !== "none" && d.semRate > 0) {
+    // СЕМИНАРЫ
+    const totalSem = Math.max(0, Number(d.totalSeminars) || 0);
+    if (d.semMode !== "none" && totalSem > 0) {
       const t = teachersMap[d.semTeacherId];
-      for (let i = 0; i < d.semRate; i++) {
-        sessions.push({
-          id: `sess_${d.id}_S_${i}`,
-          disciplineId: d.id,
-          disciplineName: d.name,
-          groupId: d.groupId,
-          groupName: gName,
-          teacherId: d.semTeacherId,
-          teacherName: t ? t.name : "—",
-          type: "seminar",
-          repeat: d.semMode,
-          totalCount: d.totalSeminars
+      if (!t) {
+        issues.push(`Дисциплина «${d.name}» (${g.name}): указано ${totalSem} семин., но не выбран преподаватель семинаров — семинары пропущены.`);
+      } else {
+        let rate = Number(d.semRate);
+        if (!Number.isFinite(rate) || rate <= 0) rate = 1;
+        rate = Math.min(6, Math.max(1, Math.round(rate)));
+
+        const created = distributeSessions({
+          total: totalSem, rate, mode: d.semMode, studyWeeks,
+          base: {
+            disciplineId: d.id, disciplineName: d.name,
+            groupId: d.groupId, groupName: g.name,
+            teacherId: t.id, teacherName: t.name,
+            type: "seminar", totalCount: totalSem
+          }
         });
+        created.forEach(s => sessions.push(s));
+
+        if (d.semMode === "weekly") {
+          const needWeeks = Math.ceil(totalSem / rate);
+          if (needWeeks > studyWeeks.length) {
+            issues.push(`Дисциплина «${d.name}» (${g.name}): семинаров ${totalSem} при ${rate} в неделю требует ${needWeeks} нед., а в периоде ${studyWeeks.length} учебн. нед.`);
+          }
+        } else if (d.semMode === "biweekly") {
+          const needActive = Math.ceil(totalSem / rate);
+          const maxActive = Math.ceil(studyWeeks.length / 2);
+          if (needActive > maxActive) {
+            issues.push(`Дисциплина «${d.name}» (${g.name}): семинаров ${totalSem} раз в 2 недели при ${rate} требует ${needActive} активных нед., доступно ${maxActive}`);
+          }
+        }
       }
     }
   });
 
-  return sessions;
+  return { sessions, issues, calendars };
 }
 
-function buildDomains(sessions, config) {
+/* ============================================================
+   ДОМЕНЫ И РЕШАТЕЛЬ
+   ============================================================ */
+function buildDomains(sessions, config, calendars) {
   const groupsMap = {};
   config.groups.forEach(g => { groupsMap[g.id] = g; });
   const teachersMap = {};
@@ -530,20 +648,20 @@ function buildDomains(sessions, config) {
   sessions.forEach(s => {
     const g = groupsMap[s.groupId];
     const t = teachersMap[s.teacherId];
+    const cal = calendars[s.groupId];
     const dom = [];
-    if (g && t) {
-      for (let day = 0; day < 6; day++) {
-        if (!g.allowedDays[day]) continue;
-        const tDay = t.daySlots[day];
-        if (!tDay || !tDay.enabled) continue;
-        const startSlot = Math.max(0, Math.min(5, tDay.start));
-        const endSlot = Math.max(startSlot, Math.min(5, tDay.end));
-        for (let slot = startSlot; slot <= endSlot; slot++) {
-          if (s.repeat === "weekly") {
-            dom.push({ day, slot, week: "both" });
-          } else {
-            dom.push({ day, slot, week: 0 });
-            dom.push({ day, slot, week: 1 });
+    if (g && t && cal && cal.valid) {
+      const sw = cal.studyWeeks[s.studyWeekIndex];
+      if (sw) {
+        for (let day = 0; day < 6; day++) {
+          const dayInfo = sw.days[day];
+          if (!dayInfo || !dayInfo.valid) continue;
+          const tDay = t.daySlots[day];
+          if (!tDay || !tDay.enabled) continue;
+          const startSlot = clampSlot(tDay.start, 0);
+          const endSlot = clampSlot(tDay.end, 5);
+          for (let slot = startSlot; slot <= endSlot; slot++) {
+            dom.push({ day, slot });
           }
         }
       }
@@ -553,10 +671,7 @@ function buildDomains(sessions, config) {
   return domains;
 }
 
-/* ============================================================
-   ОЦЕНКА СОСТОЯНИЯ
-   ============================================================ */
-function evaluateState(assignments, sessions, config) {
+function evaluateState(assignments, sessions, config, calendars) {
   const groupsMap = {};
   config.groups.forEach(g => { groupsMap[g.id] = g; });
   const teachersMap = {};
@@ -566,20 +681,12 @@ function evaluateState(assignments, sessions, config) {
   const teacherMask = {};
   const groupDiscDay = {};
 
-  config.groups.forEach(g => {
-    groupMask[g.id] = [new Array(6).fill(0), new Array(6).fill(0)];
-    groupDiscDay[g.id] = [
-      Array.from({ length: 6 }, () => ({})),
-      Array.from({ length: 6 }, () => ({}))
-    ];
-  });
-  config.teachers.forEach(t => {
-    teacherMask[t.id] = [new Array(6).fill(0), new Array(6).fill(0)];
-  });
-
   let hard = 0;
   let placed = 0;
   let unplaced = 0;
+  let soft = 0;
+  let studentWindows = 0;
+  let teacherWindows = 0;
 
   for (const s of sessions) {
     const a = assignments[s.id];
@@ -588,138 +695,136 @@ function evaluateState(assignments, sessions, config) {
 
     const g = groupsMap[s.groupId];
     const t = teachersMap[s.teacherId];
-    if (!g || !t) { hard += 10; continue; }
+    const cal = calendars[s.groupId];
+    const sw = cal && cal.valid ? cal.studyWeeks[s.studyWeekIndex] : null;
+    if (!g || !t || !sw) { hard += 10; continue; }
 
-    const { day, slot, week } = a;
-    if (!g.allowedDays[day]) hard += 5;
+    const { day, slot } = a;
+    const dayInfo = sw.days[day];
     const tDay = t.daySlots[day];
-    if (!tDay || !tDay.enabled) hard += 5;
-    else if (slot < tDay.start || slot > tDay.end) hard += 5;
 
-    const weeks = week === "both" ? [0, 1] : [week];
+    if (!dayInfo || !dayInfo.valid) hard += 200;
+    if (!tDay || !tDay.enabled) hard += 200;
+    else {
+      const st = clampSlot(tDay.start, 0);
+      const en = clampSlot(tDay.end, 5);
+      if (slot < st || slot > en) hard += 200;
+    }
+
+    soft += slot * 0.5;
+
+    const gKey = `${s.groupId}|${s.studyWeekIndex}|${day}`;
+    const tKey = `${s.teacherId}|${s.studyWeekIndex}|${day}`;
     const bit = 1 << slot;
 
-    for (const w of weeks) {
-      if (groupMask[s.groupId][w][day] & bit) hard += 20;
-      groupMask[s.groupId][w][day] |= bit;
+    if (groupMask[gKey] & bit) hard += 2000;
+    groupMask[gKey] = (groupMask[gKey] || 0) | bit;
 
-      if (teacherMask[s.teacherId][w][day] & bit) hard += 20;
-      teacherMask[s.teacherId][w][day] |= bit;
+    if (teacherMask[tKey] & bit) hard += 2000;
+    teacherMask[tKey] = (teacherMask[tKey] || 0) | bit;
 
-      const dd = groupDiscDay[s.groupId][w][day];
-      dd[s.disciplineId] = (dd[s.disciplineId] || 0) + 1;
-    }
+    if (!groupDiscDay[gKey]) groupDiscDay[gKey] = {};
+    groupDiscDay[gKey][s.disciplineId] = (groupDiscDay[gKey][s.disciplineId] || 0) + 1;
   }
 
-  if (unplaced > 0) hard += unplaced * 6;
+  if (unplaced > 0) hard += unplaced * 500;
 
-  let soft = 0;
-  let studentWindows = 0;
-  let teacherWindows = 0;
-
-  for (const g of config.groups) {
-    for (let w = 0; w < 2; w++) {
-      for (let d = 0; d < 6; d++) {
-        const mask = groupMask[g.id][w][d];
-        let cnt = 0, minS = 99, maxS = -1;
-        for (let sl = 0; sl < 6; sl++) {
-          if (mask & (1 << sl)) {
-            cnt++;
-            if (sl < minS) minS = sl;
-            if (sl > maxS) maxS = sl;
-            soft += sl * 0.35;
-          }
-        }
-        if (cnt > g.maxPerDay) hard += (cnt - g.maxPerDay) * 15;
-
-        if (cnt >= 2) {
-          const span = maxS - minS + 1;
-          const win = span - cnt;
-          studentWindows += win;
-          soft += win * 150;
-          soft += span * 0.8;
-        }
-
-        const dd = groupDiscDay[g.id][w][d];
-        for (const discId in dd) {
-          if (dd[discId] > 1) soft += (dd[discId] - 1) * 25;
-        }
+  Object.keys(groupMask).forEach(gKey => {
+    const parts = gKey.split("|");
+    const groupId = parts[0];
+    const g = groupsMap[groupId];
+    if (!g) return;
+    const mask = groupMask[gKey];
+    let cnt = 0, minS = 99, maxS = -1;
+    for (let sl = 0; sl < 6; sl++) {
+      if (mask & (1 << sl)) {
+        cnt++;
+        if (sl < minS) minS = sl;
+        if (sl > maxS) maxS = sl;
       }
     }
-  }
+    if (cnt > g.maxPerDay) hard += (cnt - g.maxPerDay) * 400;
+    if (cnt >= 2) {
+      const span = maxS - minS + 1;
+      const win = span - cnt;
+      if (win > 0) {
+        studentWindows += win;
+        soft += win * 180;
+      }
+      soft += span * 1.0;
+    }
+    const dd = groupDiscDay[gKey];
+    if (dd) {
+      Object.values(dd).forEach(c => { if (c > 1) soft += (c - 1) * 25; });
+    }
+  });
 
-  for (const t of config.teachers) {
-    for (let w = 0; w < 2; w++) {
-      for (let d = 0; d < 6; d++) {
-        const mask = teacherMask[t.id][w][d];
-        let cnt = 0, minS = 99, maxS = -1;
-        for (let sl = 0; sl < 6; sl++) {
-          if (mask & (1 << sl)) {
-            cnt++;
-            if (sl < minS) minS = sl;
-            if (sl > maxS) maxS = sl;
-          }
-        }
-        if (cnt >= 2) {
-          const span = maxS - minS + 1;
-          const win = span - cnt;
-          teacherWindows += win;
-          soft += win * 45;
-        }
-        if (cnt > 3) soft += (cnt - 3) * 18;
+  Object.keys(teacherMask).forEach(tKey => {
+    const mask = teacherMask[tKey];
+    let cnt = 0, minS = 99, maxS = -1;
+    for (let sl = 0; sl < 6; sl++) {
+      if (mask & (1 << sl)) {
+        cnt++;
+        if (sl < minS) minS = sl;
+        if (sl > maxS) maxS = sl;
       }
     }
-  }
+    if (cnt >= 2) {
+      const span = maxS - minS + 1;
+      const win = span - cnt;
+      if (win > 0) {
+        teacherWindows += win;
+        soft += win * 55;
+      }
+    }
+    if (cnt > 3) soft += (cnt - 3) * 15;
+  });
 
-  const hardCost = hard * 3000;
-  const cost = hardCost + soft;
+  const cost = hard * 1000 + soft;
   return { cost, hard, soft, studentWindows, teacherWindows, placed, unplaced };
 }
 
-/* ============================================================
-   РЕШАТЕЛЬ
-   ============================================================ */
 async function solveTimetable(config, onProgress) {
-  const sessions = buildSessions(config);
-  const domains = buildDomains(sessions, config);
+  const { sessions, issues, calendars } = buildSessions(config);
+  const domains = buildDomains(sessions, config, calendars);
 
   const placeable = sessions.filter(s => domains[s.id] && domains[s.id].length > 0);
   const impossible = sessions.filter(s => !domains[s.id] || domains[s.id].length === 0);
 
   const baseAssignments = {};
   impossible.forEach(s => {
-    baseAssignments[s.id] = { unplaced: true, reason: "Нет допустимых дней/пар" };
+    baseAssignments[s.id] = { unplaced: true, reason: "Нет допустимых дней/пар в своей неделе" };
   });
 
   if (placeable.length === 0) {
-    return { assignments: baseAssignments, metrics: evaluateState(baseAssignments, sessions, config), sessions };
+    const metrics = evaluateState(baseAssignments, sessions, config, calendars);
+    return { assignments: baseAssignments, metrics, sessions, issues, calendars };
   }
 
   let globalBest = null;
   let globalBestScore = Infinity;
 
-  const RESTARTS = 7;
-  const ITERS = 5500;
+  const RESTARTS = placeable.length > 120 ? 4 : 6;
+  const ITERS = placeable.length > 120 ? 2500 : 4500;
 
   for (let r = 0; r < RESTARTS; r++) {
     const assign = { ...baseAssignments };
     placeable.forEach(s => {
       const dom = domains[s.id];
       const pick = dom[Math.floor(Math.random() * dom.length)];
-      assign[s.id] = { day: pick.day, slot: pick.slot, week: pick.week };
+      assign[s.id] = { day: pick.day, slot: pick.slot };
     });
 
-    let curMetrics = evaluateState(assign, sessions, config);
-    let curCost = curMetrics.hard * 3000 + curMetrics.soft;
+    let curMetrics = evaluateState(assign, sessions, config, calendars);
+    let curCost = curMetrics.cost;
 
-    const scoreOf = (m) => m.hard * 1e7 + m.soft;
-    if (scoreOf(curMetrics) < globalBestScore) {
-      globalBestScore = scoreOf(curMetrics);
+    if (curMetrics.cost < globalBestScore) {
+      globalBestScore = curMetrics.cost;
       globalBest = JSON.parse(JSON.stringify(assign));
     }
 
-    let T = 1400;
-    const cool = Math.pow(0.0008, 1 / ITERS);
+    let T = 1200;
+    const cool = Math.pow(0.001, 1 / ITERS);
 
     for (let i = 0; i < ITERS; i++) {
       const s = placeable[Math.floor(Math.random() * placeable.length)];
@@ -727,18 +832,17 @@ async function solveTimetable(config, onProgress) {
       const pick = dom[Math.floor(Math.random() * dom.length)];
 
       const prev = assign[s.id];
-      assign[s.id] = { day: pick.day, slot: pick.slot, week: pick.week };
+      assign[s.id] = { day: pick.day, slot: pick.slot };
 
-      const nextMetrics = evaluateState(assign, sessions, config);
-      const nextCost = nextMetrics.hard * 3000 + nextMetrics.soft;
+      const nextMetrics = evaluateState(assign, sessions, config, calendars);
+      const nextCost = nextMetrics.cost;
       const delta = nextCost - curCost;
 
       if (delta <= 0 || Math.random() < Math.exp(-delta / T)) {
         curMetrics = nextMetrics;
         curCost = nextCost;
-        const sc = scoreOf(nextMetrics);
-        if (sc < globalBestScore) {
-          globalBestScore = sc;
+        if (nextMetrics.cost < globalBestScore) {
+          globalBestScore = nextMetrics.cost;
           globalBest = JSON.parse(JSON.stringify(assign));
         }
       } else {
@@ -749,19 +853,18 @@ async function solveTimetable(config, onProgress) {
 
     let improved = true;
     let passes = 0;
-    while (improved && passes < 3) {
+    while (improved && passes < 2) {
       improved = false;
       passes++;
       for (const s of placeable) {
         let bestA = globalBest[s.id];
         let bestSc = globalBestScore;
         for (const pick of domains[s.id]) {
-          globalBest[s.id] = { day: pick.day, slot: pick.slot, week: pick.week };
-          const m = evaluateState(globalBest, sessions, config);
-          const sc = scoreOf(m);
-          if (sc < bestSc) {
-            bestSc = sc;
-            bestA = { day: pick.day, slot: pick.slot, week: pick.week };
+          globalBest[s.id] = { day: pick.day, slot: pick.slot };
+          const m = evaluateState(globalBest, sessions, config, calendars);
+          if (m.cost < bestSc) {
+            bestSc = m.cost;
+            bestA = { day: pick.day, slot: pick.slot };
             improved = true;
           }
         }
@@ -774,15 +877,14 @@ async function solveTimetable(config, onProgress) {
     await new Promise(res => setTimeout(res, 0));
   }
 
-  const finalMetrics = evaluateState(globalBest, sessions, config);
-  return { assignments: globalBest, metrics: finalMetrics, sessions };
+  const finalMetrics = evaluateState(globalBest, sessions, config, calendars);
+  return { assignments: globalBest, metrics: finalMetrics, sessions, issues, calendars };
 }
 
 /* ============================================================
    ДЕТАЛЬНЫЕ МЕТРИКИ
    ============================================================ */
-function computeDetailedMetrics(config, assignments) {
-  const sessions = buildSessions(config);
+function computeDetailedMetrics(config, assignments, sessions, calendars) {
   const groupsMap = {};
   config.groups.forEach(g => { groupsMap[g.id] = g; });
   const teachersMap = {};
@@ -791,19 +893,9 @@ function computeDetailedMetrics(config, assignments) {
   const groupMask = {};
   const teacherMask = {};
   const groupDiscDay = {};
-  config.groups.forEach(g => {
-    groupMask[g.id] = [new Array(6).fill(0), new Array(6).fill(0)];
-    groupDiscDay[g.id] = [
-      Array.from({ length: 6 }, () => ({})),
-      Array.from({ length: 6 }, () => ({}))
-    ];
-  });
-  config.teachers.forEach(t => {
-    teacherMask[t.id] = [new Array(6).fill(0), new Array(6).fill(0)];
-  });
 
   let hardConflicts = 0;
-  let conflictDetails = [];
+  const conflictDetails = [];
   let placed = 0;
   let unplaced = 0;
 
@@ -811,88 +903,96 @@ function computeDetailedMetrics(config, assignments) {
     const a = assignments[s.id];
     if (!a || a.unplaced) { unplaced++; continue; }
     placed++;
+
     const g = groupsMap[s.groupId];
     const t = teachersMap[s.teacherId];
-    if (!g || !t) { hardConflicts++; continue; }
+    const cal = calendars[s.groupId];
+    const sw = cal && cal.valid ? cal.studyWeeks[s.studyWeekIndex] : null;
+    if (!g || !t || !sw) { hardConflicts++; continue; }
 
-    const { day, slot, week } = a;
+    const { day, slot } = a;
+    const dayInfo = sw.days[day];
     const tDay = t.daySlots[day];
-    if (!g.allowedDays[day] || !tDay || !tDay.enabled || slot < tDay.start || slot > tDay.end) {
+    const weekLabel = `Неделя ${s.studyWeekIndex + 1} (${sw.rangeLabel})`;
+
+    if (!dayInfo || !dayInfo.valid || !tDay || !tDay.enabled || slot < clampSlot(tDay.start, 0) || slot > clampSlot(tDay.end, 5)) {
       hardConflicts++;
-      conflictDetails.push(`Вне доступности: ${s.groupName} / ${s.teacherName} (${s.disciplineName})`);
+      conflictDetails.push(`Вне доступности/праздник: ${s.groupName} / ${s.teacherName}, ${weekLabel}, ${DAYS[day]}, ${SLOTS[slot].label}`);
     }
 
-    const weeks = week === "both" ? [0, 1] : [week];
+    const gKey = `${s.groupId}|${s.studyWeekIndex}|${day}`;
+    const tKey = `${s.teacherId}|${s.studyWeekIndex}|${day}`;
     const bit = 1 << slot;
-    for (const w of weeks) {
-      if (groupMask[s.groupId][w][day] & bit) {
-        hardConflicts++;
-        conflictDetails.push(`Накладка у группы ${g.name}: ${DAYS[day]}, ${SLOTS[slot].label}`);
-      }
-      groupMask[s.groupId][w][day] |= bit;
 
-      if (teacherMask[s.teacherId][w][day] & bit) {
-        hardConflicts++;
-        conflictDetails.push(`Накладка у преподавателя ${t.name}: ${DAYS[day]}, ${SLOTS[slot].label}`);
-      }
-      teacherMask[s.teacherId][w][day] |= bit;
-
-      const dd = groupDiscDay[s.groupId][w][day];
-      dd[s.disciplineId] = (dd[s.disciplineId] || 0) + 1;
+    if (groupMask[gKey] & bit) {
+      hardConflicts++;
+      conflictDetails.push(`Накладка у группы ${g.name}: ${weekLabel}, ${DAYS[day]}, ${SLOTS[slot].label}`);
     }
+    groupMask[gKey] = (groupMask[gKey] || 0) | bit;
+
+    if (teacherMask[tKey] & bit) {
+      hardConflicts++;
+      conflictDetails.push(`Накладка у преподавателя ${t.name}: ${weekLabel}, ${DAYS[day]}, ${SLOTS[slot].label}`);
+    }
+    teacherMask[tKey] = (teacherMask[tKey] || 0) | bit;
+
+    if (!groupDiscDay[gKey]) groupDiscDay[gKey] = {};
+    groupDiscDay[gKey][s.disciplineId] = (groupDiscDay[gKey][s.disciplineId] || 0) + 1;
   }
 
   let studentWindows = 0;
-  let studentWindowDetails = [];
-  for (const g of config.groups) {
-    for (let w = 0; w < 2; w++) {
-      for (let d = 0; d < 6; d++) {
-        const mask = groupMask[g.id][w][d];
-        let cnt = 0, minS = 99, maxS = -1;
-        for (let sl = 0; sl < 6; sl++) {
-          if (mask & (1 << sl)) {
-            cnt++;
-            if (sl < minS) minS = sl;
-            if (sl > maxS) maxS = sl;
-          }
-        }
-        if (cnt > g.maxPerDay) {
-          hardConflicts += (cnt - g.maxPerDay);
-          conflictDetails.push(`Превышен лимит пар в день у ${g.name}: ${DAYS[d]} (${cnt} > ${g.maxPerDay})`);
-        }
-        if (cnt >= 2) {
-          const span = maxS - minS + 1;
-          const win = span - cnt;
-          if (win > 0) {
-            studentWindows += win;
-            studentWindowDetails.push(`${g.name}, ${w === 0 ? "нед.1" : "нед.2"}, ${DAYS[d]}: окно ${win} пар(ы)`);
-          }
-        }
+  const studentWindowDetails = [];
+
+  Object.keys(groupMask).forEach(gKey => {
+    const [groupId, weekStr, dayStr] = gKey.split("|");
+    const weekIdx = Number(weekStr);
+    const day = Number(dayStr);
+    const g = groupsMap[groupId];
+    if (!g) return;
+    const cal = calendars[groupId];
+    const sw = cal && cal.valid ? cal.studyWeeks[weekIdx] : null;
+    const weekLabel = sw ? `Неделя ${weekIdx + 1} (${sw.rangeLabel})` : `Неделя ${weekIdx + 1}`;
+    const mask = groupMask[gKey];
+
+    let cnt = 0, minS = 99, maxS = -1;
+    for (let sl = 0; sl < 6; sl++) {
+      if (mask & (1 << sl)) {
+        cnt++;
+        if (sl < minS) minS = sl;
+        if (sl > maxS) maxS = sl;
       }
     }
-  }
+    if (cnt > g.maxPerDay) {
+      hardConflicts += (cnt - g.maxPerDay);
+      conflictDetails.push(`Превышен лимит пар в день у ${g.name}: ${weekLabel}, ${DAYS[day]} (${cnt} > ${g.maxPerDay})`);
+    }
+    if (cnt >= 2) {
+      const span = maxS - minS + 1;
+      const win = span - cnt;
+      if (win > 0) {
+        studentWindows += win;
+        studentWindowDetails.push(`${g.name}, ${weekLabel}, ${DAYS[day]}: окно ${win} пар(ы)`);
+      }
+    }
+  });
 
   let teacherWindows = 0;
-  for (const t of config.teachers) {
-    for (let w = 0; w < 2; w++) {
-      for (let d = 0; d < 6; d++) {
-        const mask = teacherMask[t.id][w][d];
-        let cnt = 0, minS = 99, maxS = -1;
-        for (let sl = 0; sl < 6; sl++) {
-          if (mask & (1 << sl)) {
-            cnt++;
-            if (sl < minS) minS = sl;
-            if (sl > maxS) maxS = sl;
-          }
-        }
-        if (cnt >= 2) {
-          const span = maxS - minS + 1;
-          const win = span - cnt;
-          teacherWindows += win;
-        }
+  Object.keys(teacherMask).forEach(tKey => {
+    const mask = teacherMask[tKey];
+    let cnt = 0, minS = 99, maxS = -1;
+    for (let sl = 0; sl < 6; sl++) {
+      if (mask & (1 << sl)) {
+        cnt++;
+        if (sl < minS) minS = sl;
+        if (sl > maxS) maxS = sl;
       }
     }
-  }
+    if (cnt >= 2) {
+      const span = maxS - minS + 1;
+      const win = span - cnt;
+      if (win > 0) teacherWindows += win;
+    }
+  });
 
   return {
     totalSessions: sessions.length,
@@ -904,8 +1004,7 @@ function computeDetailedMetrics(config, assignments) {
     studentWindowDetails,
     teacherWindows,
     sessions,
-    groupMask,
-    teacherMask
+    calendars
   };
 }
 
@@ -934,10 +1033,16 @@ function DayCheckboxes({ value, onChange }) {
 }
 
 function TeacherDaySlotsEditor({ daySlots, onChange }) {
+  const safe = sanitizeDaySlots(daySlots);
+
   function updateDay(idx, patch) {
-    const next = daySlots.map((d, i) => i === idx ? { ...d, ...patch } : d);
+    const next = safe.map((d, i) => i === idx ? { ...d, ...patch } : d);
+    if (next[idx].start > next[idx].end) {
+      next[idx].start = next[idx].end;
+    }
     onChange(next);
   }
+
   return (
     <table className="slots-table">
       <thead>
@@ -950,14 +1055,14 @@ function TeacherDaySlotsEditor({ daySlots, onChange }) {
       </thead>
       <tbody>
         {DAYS.map((dName, idx) => {
-          const ds = daySlots[idx] || { enabled: false, start: 0, end: 5 };
+          const ds = safe[idx];
           return (
             <tr key={dName}>
               <td><b>{dName}</b></td>
               <td>
                 <input
                   type="checkbox"
-                  checked={Boolean(ds.enabled)}
+                  checked={ds.enabled}
                   onChange={e => updateDay(idx, { enabled: e.target.checked })}
                 />
               </td>
@@ -966,7 +1071,7 @@ function TeacherDaySlotsEditor({ daySlots, onChange }) {
                   disabled={!ds.enabled}
                   value={ds.start}
                   onChange={e => {
-                    const st = Number(e.target.value);
+                    const st = clampSlot(e.target.value, 0);
                     updateDay(idx, { start: st, end: Math.max(st, ds.end) });
                   }}
                 >
@@ -978,7 +1083,7 @@ function TeacherDaySlotsEditor({ daySlots, onChange }) {
                   disabled={!ds.enabled}
                   value={ds.end}
                   onChange={e => {
-                    const en = Number(e.target.value);
+                    const en = clampSlot(e.target.value, 5);
                     updateDay(idx, { end: en, start: Math.min(ds.start, en) });
                   }}
                 >
@@ -1009,45 +1114,41 @@ function downloadText(filename, text, mime = "application/json;charset=utf-8") {
 }
 
 /* ============================================================
-   ГЕНЕРАЦИЯ HTML ДЛЯ WORD/PDF
+   ЭКСПОРТ WORD / PDF
    ============================================================ */
-function buildExportHtml(config, assignments, filterGroupId, filterTeacherId) {
-  const sessions = buildSessions(config);
-  const calByGroup = {};
-  config.groups.forEach(g => { calByGroup[g.id] = getGroupCalendar(g); });
-
+function buildExportHtml(config, assignments, sessions, calendars, filterGroupId, filterTeacherId, weekMode, selectedMonday) {
   const groupsToExport = config.groups.filter(g => filterGroupId === "all" || g.id === filterGroupId);
 
-  function renderWeekTable(group, weekParity) {
-    const gSessions = sessions.filter(s => {
-      if (s.groupId !== group.id) return false;
-      if (filterTeacherId !== "all" && s.teacherId !== filterTeacherId) return false;
-      return true;
-    });
-
-    const cells = {};
-    gSessions.forEach(s => {
+  function getCellItems(groupId, weekIdx, day, slot) {
+    const items = [];
+    sessions.forEach(s => {
+      if (s.groupId !== groupId) return;
+      if (filterTeacherId !== "all" && s.teacherId !== filterTeacherId) return;
+      if (s.studyWeekIndex !== weekIdx) return;
       const a = assignments[s.id];
       if (!a || a.unplaced) return;
-      const show = a.week === "both" || a.week === weekParity;
-      if (!show) return;
-      const key = `${a.day}_${a.slot}`;
-      if (!cells[key]) cells[key] = [];
-      cells[key].push({ s, a });
+      if (a.day === day && a.slot === slot) items.push({ s, a });
     });
+    return items;
+  }
 
-    const cal = calByGroup[group.id];
-    const wd = cal && cal.weekDates && cal.weekDates[weekParity];
-    const weekDateLabel = wd ? wd.label : (weekParity === 0 ? "Неделя 1 (нечётная)" : "Неделя 2 (чётная)");
+  function renderWeekTable(group, week) {
+    const cal = calendars[group.id];
+    const dayHeaders = week.days.map((d, i) => `
+      <th style="padding:4px;">
+        ${DAYS[i]}<br/>
+        <span style="font-size:8pt;font-weight:400;">${d.ru.slice(0,5)}${d.isOff ? " (праздник)" : ""}</span>
+      </th>
+    `).join("");
 
     return `
-      <h3 style="margin:12px 0 6px;font-size:13pt;">
-        ${group.name} — ${weekParity === 0 ? "Неделя 1 (нечётная)" : "Неделя 2 (чётная)"}${wd ? " (" + weekDateLabel + ")" : ""}
+      <h3 style="margin:10px 0 4px;font-size:12pt;">
+        ${group.name} — Неделя ${week.studyWeekIndex + 1} (${week.rangeLabel})
       </h3>
-      <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%;font-size:9pt;font-family:Arial,sans-serif;">
+      <table border="1" cellspacing="0" cellpadding="3" style="border-collapse:collapse;width:100%;font-size:8.5pt;font-family:Arial,sans-serif;">
         <tr style="background:#eeeeee;">
-          <th style="width:90px;">Пара / время</th>
-          ${DAYS.map(d => `<th>${d}</th>`).join("")}
+          <th style="width:85px;">Пара / время</th>
+          ${dayHeaders}
         </tr>
         ${SLOTS.map(slot => `
           <tr>
@@ -1055,11 +1156,11 @@ function buildExportHtml(config, assignments, filterGroupId, filterTeacherId) {
               <b>${slot.label}</b><br/>${slot.time}
             </td>
             ${DAYS.map((d, dIdx) => {
-              const items = cells[`${dIdx}_${slot.id}`] || [];
-              return `<td style="vertical-align:top;min-height:50px;">${items.map(({ s, a }) => `
-                <div style="margin-bottom:3px;padding:2px 4px;border-left:3px solid ${s.type === "lecture" ? "#1f6feb" : "#2ea043"};background:#fafafa;">
+              const items = getCellItems(group.id, week.studyWeekIndex, dIdx, slot.id);
+              return `<td style="vertical-align:top;min-height:42px;">${items.map(({ s }) => `
+                <div style="margin-bottom:2px;padding:2px 4px;border-left:3px solid ${s.type === "lecture" ? "#1f6feb" : "#2ea043"};background:#fafafa;">
                   <b>${s.type === "lecture" ? "Лекция" : "Семинар"}: ${s.disciplineName}</b><br/>
-                  <span style="font-size:8pt;color:#333;">${s.teacherName}${a.week !== "both" ? (a.week === 0 ? " · 1н" : " · 2н") : ""}</span>
+                  <span style="font-size:7.5pt;color:#333;">${s.teacherName}</span>
                 </div>
               `).join("")}</td>`;
             }).join("")}
@@ -1069,18 +1170,94 @@ function buildExportHtml(config, assignments, filterGroupId, filterTeacherId) {
     `;
   }
 
+  function renderSummaryTable(group) {
+    const cal = calendars[group.id];
+    const studyWeeks = cal && cal.valid ? cal.studyWeeks : [];
+
+    const grouped = {};
+    sessions.forEach(s => {
+      if (s.groupId !== group.id) return;
+      if (filterTeacherId !== "all" && s.teacherId !== filterTeacherId) return;
+      const a = assignments[s.id];
+      if (!a || a.unplaced) return;
+      const key = `${s.disciplineId}|${s.teacherId}|${s.type}`;
+      if (!grouped[key]) grouped[key] = { ...s, cells: [] };
+      grouped[key].cells.push({ day: a.day, slot: a.slot, weekIdx: s.studyWeekIndex });
+    });
+
+    const cellMap = {};
+    Object.values(grouped).forEach(item => {
+      // группируем по (day, slot) внутри одной дисциплины/типа, объединяя недели
+      const byCell = {};
+      item.cells.forEach(c => {
+        const ck = `${c.day}_${c.slot}`;
+        if (!byCell[ck]) byCell[ck] = { day: c.day, slot: c.slot, weeks: [] };
+        byCell[ck].weeks.push(c.weekIdx + 1);
+      });
+      Object.values(byCell).forEach(cell => {
+        const k = `${cell.day}_${cell.slot}`;
+        if (!cellMap[k]) cellMap[k] = [];
+        cellMap[k].push({
+          disciplineName: item.disciplineName,
+          teacherName: item.teacherName,
+          type: item.type,
+          weeks: cell.weeks.sort((a, b) => a - b)
+        });
+      });
+    });
+
+    return `
+      <h3 style="margin:10px 0 4px;font-size:12pt;">
+        ${group.name} — сводно за период (${formatDateRU(group.startDate)} — ${formatDateRU(group.endDate)})
+      </h3>
+      <table border="1" cellspacing="0" cellpadding="3" style="border-collapse:collapse;width:100%;font-size:8.5pt;font-family:Arial,sans-serif;">
+        <tr style="background:#eeeeee;">
+          <th style="width:85px;">Пара / время</th>
+          ${DAYS.map(d => `<th>${d}</th>`).join("")}
+        </tr>
+        ${SLOTS.map(slot => `
+          <tr>
+            <td style="background:#f7f7f7;text-align:center;font-size:8pt;">
+              <b>${slot.label}</b><br/>${slot.time}
+            </td>
+            ${DAYS.map((d, dIdx) => {
+              const items = cellMap[`${dIdx}_${slot.id}`] || [];
+              return `<td style="vertical-align:top;">${items.map(it => {
+                const weeksLabel = it.weeks.length === 1
+                  ? `нед. ${it.weeks[0]}`
+                  : `нед. ${it.weeks[0]}–${it.weeks[it.weeks.length - 1]}`;
+                return `
+                  <div style="margin-bottom:2px;padding:2px 4px;border-left:3px solid ${it.type === "lecture" ? "#1f6feb" : "#2ea043"};background:#fafafa;">
+                    <b>${it.type === "lecture" ? "Лекция" : "Семинар"}: ${it.disciplineName}</b><br/>
+                    <span style="font-size:7.5pt;color:#333;">${it.teacherName} · ${weeksLabel}</span>
+                  </div>
+                `;
+              }).join("")}</td>`;
+            }).join("")}
+          </tr>
+        `).join("")}
+      </table>
+    `;
+  }
+
   let bodyHtml = "";
   groupsToExport.forEach(group => {
-    const cal = calByGroup[group.id];
+    const cal = calendars[group.id];
+    if (!cal || !cal.valid) return;
+
     bodyHtml += `
-      <div style="margin-bottom:18px;page-break-inside:avoid;">
-        <h2 style="margin:0 0 4px;font-size:14pt;">Группа ${group.name}</h2>
+      <div style="margin-bottom:16px;page-break-inside:avoid;">
+        <h2 style="margin:0 0 2px;font-size:14pt;">Группа ${group.name}</h2>
         <div style="font-size:9pt;color:#444;margin-bottom:6px;">
           Период обучения: ${formatDateRU(group.startDate)} — ${formatDateRU(group.endDate)}
-          ${cal && cal.valid ? ` · Учебных недель: ${cal.studyWeeks} из ${cal.totalWeeks}` : ""}
+          · Учебных недель: ${cal.studyWeeks.length}
         </div>
-        ${renderWeekTable(group, 0)}
-        ${renderWeekTable(group, 1)}
+        ${weekMode === "summary" ? renderSummaryTable(group) : (
+          cal.studyWeeks
+            .filter(sw => !selectedMonday || sw.mondayISO === selectedMonday)
+            .map(sw => renderWeekTable(group, sw))
+            .join("")
+        )}
       </div>
     `;
   });
@@ -1093,18 +1270,18 @@ function buildExportHtml(config, assignments, filterGroupId, filterTeacherId) {
 <meta charset="utf-8" />
 <title>Расписание занятий</title>
 <style>
-  body { font-family: Arial, sans-serif; font-size: 10pt; color: #000; margin: 12mm; }
+  body { font-family: Arial, sans-serif; font-size: 10pt; color: #000; margin: 10mm; }
   h1 { font-size: 16pt; margin: 0 0 4px; }
   .sub { font-size: 9pt; color: #444; margin-bottom: 12px; }
-  @page { size: A4 landscape; margin: 10mm; }
+  @page { size: A4 landscape; margin: 8mm; }
 </style>
 </head>
 <body>
   <h1>Расписание занятий</h1>
   <div class="sub">
-    Сформировано: ${new Date().toLocaleDateString("ru-RU")} · Период: ${formatDateRU(config.groups[0]?.startDate)} — ${formatDateRU(config.groups[0]?.endDate)}
+    Сформировано: ${new Date().toLocaleDateString("ru-RU")} · Режим отображения: ${weekMode === "summary" ? "сводно за период" : "конкретная неделя"}
   </div>
-  ${bodyHtml || '<p>Нет данных для выгрузки.</p>'}
+  ${bodyHtml || "<p>Нет данных для выгрузки.</p>"}
 </body>
 </html>`;
 }
@@ -1118,25 +1295,35 @@ function App() {
   const [tab, setTab] = useState("schedule");
   const [viewGroup, setViewGroup] = useState("all");
   const [viewTeacher, setViewTeacher] = useState("all");
-  const [weekView, setWeekView] = useState(0);
+
+  const [weekMode, setWeekMode] = useState("single"); // "single" | "summary"
+  const [selectedMonday, setSelectedMonday] = useState("");
+
   const [solving, setSolving] = useState(false);
   const [progress, setProgress] = useState(0);
   const [selectedSessionId, setSelectedSessionId] = useState(null);
   const [modalSession, setModalSession] = useState(null);
+  const [summaryModal, setSummaryModal] = useState(null);
   const [notice, setNotice] = useState(null);
 
   // Формы добавления
   const [newGroup, setNewGroup] = useState({
-    name: "", allowedDays: [true, true, true, true, true, false], maxPerDay: 4,
-    startDate: "2026-02-02", endDate: "2026-05-31", customHolidays: ""
+    name: "",
+    allowedDays: [true, true, true, true, true, false],
+    maxPerDay: 4,
+    startDate: "2026-02-02",
+    endDate: "2026-05-31",
+    customHolidays: ""
   });
   const [newTeacher, setNewTeacher] = useState({
     name: "",
     daySlots: makeDefaultDaySlots([true, true, true, true, true, false], 0, 5)
   });
   const [newDisc, setNewDisc] = useState({
-    groupId: "", name: "", totalLectures: 10, totalSeminars: 10,
-    lecRate: 1, lecMode: "weekly", semRate: 1, semMode: "weekly",
+    groupId: "", name: "",
+    totalLectures: 10, totalSeminars: 10,
+    lecRate: 1, lecMode: "weekly",
+    semRate: 1, semMode: "weekly",
     lecTeacherId: "", semTeacherId: ""
   });
 
@@ -1171,7 +1358,11 @@ function App() {
 
   useEffect(() => {
     if (newDisc.lecTeacherId === "" && config.teachers.length > 0) {
-      setNewDisc(prev => ({ ...prev, lecTeacherId: config.teachers[0].id, semTeacherId: config.teachers[0].id }));
+      setNewDisc(prev => ({
+        ...prev,
+        lecTeacherId: config.teachers[0].id,
+        semTeacherId: config.teachers[0].id
+      }));
     }
   }, [config.teachers]);
 
@@ -1180,76 +1371,159 @@ function App() {
     setTimeout(() => setNotice(null), 3500);
   }
 
-  const sessions = useMemo(() => buildSessions(config), [config]);
-  const metrics = useMemo(() => computeDetailedMetrics(config, assignments), [config, assignments]);
+  const { sessions, issues, calendars } = useMemo(() => buildSessions(config), [config]);
+  const metrics = useMemo(
+    () => computeDetailedMetrics(config, assignments, sessions, calendars),
+    [config, assignments, sessions, calendars]
+  );
 
-  const groupCalendars = useMemo(() => {
-    const map = {};
-    config.groups.forEach(g => { map[g.id] = getGroupCalendar(g); });
-    return map;
-  }, [config.groups]);
+  // Доступные учебные недели для выбора
+  const availableWeeks = useMemo(() => {
+    if (viewGroup !== "all") {
+      const cal = calendars[viewGroup];
+      if (!cal || !cal.valid) return [];
+      return cal.studyWeeks.map((sw, idx) => ({
+        mondayISO: sw.mondayISO,
+        label: `Неделя ${idx + 1} (${sw.rangeLabel})`,
+        rangeLabel: sw.rangeLabel,
+        days: sw.days,
+        studyWeekIndex: idx
+      }));
+    } else {
+      const map = new Map();
+      config.groups.forEach(g => {
+        const cal = calendars[g.id];
+        if (!cal || !cal.valid) return;
+        cal.studyWeeks.forEach(sw => {
+          if (!map.has(sw.mondayISO)) {
+            map.set(sw.mondayISO, {
+              mondayISO: sw.mondayISO,
+              rangeLabel: sw.rangeLabel,
+              days: sw.days
+            });
+          }
+        });
+      });
+      const arr = Array.from(map.values()).sort((a, b) => a.mondayISO.localeCompare(b.mondayISO));
+      return arr.map((w, idx) => ({
+        ...w,
+        label: `Неделя ${idx + 1} (${w.rangeLabel})`,
+        rangeLabel: w.rangeLabel
+      }));
+    }
+  }, [viewGroup, config.groups, calendars]);
 
+  useEffect(() => {
+    if (!availableWeeks.length) {
+      setSelectedMonday("");
+      return;
+    }
+    if (!selectedMonday || !availableWeeks.some(w => w.mondayISO === selectedMonday)) {
+      setSelectedMonday(availableWeeks[0].mondayISO);
+    }
+  }, [availableWeeks, selectedMonday]);
+
+  const currentWeek = availableWeeks.find(w => w.mondayISO === selectedMonday) || availableWeeks[0] || null;
+  const currentWeekIndex = currentWeek
+    ? availableWeeks.findIndex(w => w.mondayISO === currentWeek.mondayISO)
+    : -1;
+
+  // Отображаемые занятия
   const displaySessions = useMemo(() => {
     return sessions.filter(s => {
       if (viewGroup !== "all" && s.groupId !== viewGroup) return false;
       if (viewTeacher !== "all" && s.teacherId !== viewTeacher) return false;
+      if (weekMode === "single") {
+        if (!currentWeek) return false;
+        if (s.mondayISO !== currentWeek.mondayISO) return false;
+      }
       return true;
     });
-  }, [sessions, viewGroup, viewTeacher]);
+  }, [sessions, viewGroup, viewTeacher, weekMode, currentWeek]);
 
+  // Карта ячеек
   const cellMap = useMemo(() => {
     const map = {};
-    displaySessions.forEach(s => {
-      const a = assignments[s.id];
-      if (!a || a.unplaced) return;
-      const show = weekView === "both" ? true : (a.week === "both" || a.week === weekView);
-      if (!show) return;
-      const key = `${a.day}_${a.slot}`;
-      if (!map[key]) map[key] = [];
-      map[key].push({ session: s, assignment: a });
-    });
-    return map;
-  }, [displaySessions, assignments, weekView]);
-
-  // Даты для заголовков дней выбранной недели
-  const dayDateLabels = useMemo(() => {
-    let refGroup = null;
-    if (viewGroup !== "all") {
-      refGroup = config.groups.find(g => g.id === viewGroup);
+    if (weekMode === "single") {
+      displaySessions.forEach(s => {
+        const a = assignments[s.id];
+        if (!a || a.unplaced) return;
+        const key = `${a.day}_${a.slot}`;
+        if (!map[key]) map[key] = [];
+        map[key].push({ type: "single", session: s, assignment: a });
+      });
     } else {
-      refGroup = config.groups[0];
+      // summary: группируем одинаковые занятия по (day, slot) внутри дисциплины/группы/преподавателя/типа
+      const grouped = {};
+      displaySessions.forEach(s => {
+        const a = assignments[s.id];
+        if (!a || a.unplaced) return;
+        const cellKey = `${a.day}_${a.slot}`;
+        const grpKey = `${s.disciplineId}|${s.groupId}|${s.teacherId}|${s.type}`;
+        if (!grouped[cellKey]) grouped[cellKey] = {};
+        if (!grouped[cellKey][grpKey]) {
+          grouped[cellKey][grpKey] = {
+            type: "group",
+            disciplineName: s.disciplineName,
+            groupName: s.groupName,
+            groupId: s.groupId,
+            teacherName: s.teacherName,
+            teacherId: s.teacherId,
+            disciplineId: s.disciplineId,
+            sessionType: s.type,
+            sessions: [],
+            assignments: []
+          };
+        }
+        grouped[cellKey][grpKey].sessions.push(s);
+        grouped[cellKey][grpKey].assignments.push(a);
+      });
+      Object.keys(grouped).forEach(cellKey => {
+        map[cellKey] = Object.values(grouped[cellKey]).map(item => {
+          const sorted = item.sessions
+            .map((s, idx) => ({ s, a: item.assignments[idx] }))
+            .sort((x, y) => x.s.mondayISO.localeCompare(y.s.mondayISO) || x.s.studyWeekIndex - y.s.studyWeekIndex);
+          return {
+            ...item,
+            sessions: sorted.map(x => x.s),
+            assignments: sorted.map(x => x.a)
+          };
+        });
+      });
     }
-    if (!refGroup) return Array(6).fill("");
-    const cal = groupCalendars[refGroup.id];
-    if (!cal || !cal.valid || !cal.weekDates) return Array(6).fill("");
-    const parity = weekView === "both" ? 0 : weekView;
-    const wd = cal.weekDates[parity];
-    if (!wd) return Array(6).fill("");
-    const startDate = parseDateISO(wd.start);
-    if (!startDate) return Array(6).fill("");
-    // Вычисляем дату для Пн..Сб от понедельника недели
-    const monday = parseDateISO(wd.monday);
+    return map;
+  }, [displaySessions, assignments, weekMode]);
+
+  // Даты в заголовках дней (только для режима конкретной недели)
+  const dayDateLabels = useMemo(() => {
+    if (weekMode !== "single" || !currentWeek) return Array(6).fill("");
     return DAYS.map((_, i) => {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
-      return formatDateRU(toISO(d)).slice(0, 5);
+      const d = currentWeek.days && currentWeek.days[i];
+      if (!d) return "";
+      const base = d.ru ? d.ru.slice(0, 5) : "";
+      if (viewGroup !== "all" && d.isOff) return base + " (праздник)";
+      return base;
     });
-  }, [config.groups, groupCalendars, viewGroup, weekView]);
+  }, [weekMode, currentWeek, viewGroup]);
 
   async function handleGenerate() {
     if (solving) return;
+    if (sessions.length === 0) {
+      showNotice("Нет занятий для размещения: проверьте количество лекций/семинаров, преподавателей и режимы.");
+      return;
+    }
     setSolving(true);
     setProgress(0);
     setSelectedSessionId(null);
     setNotice(null);
     try {
-      const res = await solveTimetable(config, (p) => setProgress(p));
+      const res = await solveTimetable(config, p => setProgress(p));
       setAssignments(res.assignments);
       const m = res.metrics;
       if (m.unplaced > 0) {
-        showNotice(`Расписание построено, но ${m.unplaced} занят. не удалось разместить.`);
+        showNotice(`Расписание построено, но ${m.unplaced} занят. не удалось разместить (нет допустимых слотов в своих неделях).`);
       } else if (m.hard > 0) {
-        showNotice(`Расписание построено, остались конфликты (${m.hard}). Попробуйте изменить ограничения.`);
+        showNotice(`Расписание построено, остались конфликты (${m.hard}). Проверьте предупреждения и ограничения.`);
       } else {
         showNotice("Оптимальное расписание успешно построено!");
       }
@@ -1266,10 +1540,13 @@ function App() {
     if (!s) return;
     const g = config.groups.find(x => x.id === s.groupId);
     const t = config.teachers.find(x => x.id === s.teacherId);
-    if (!g || !t) return;
+    const cal = calendars[s.groupId];
+    const sw = cal && cal.valid ? cal.studyWeeks[s.studyWeekIndex] : null;
+    if (!g || !t || !sw) return;
 
-    if (!g.allowedDays[day]) {
-      showNotice("Нельзя: день недоступен для группы.");
+    const dayInfo = sw.days[day];
+    if (!dayInfo || !dayInfo.valid) {
+      showNotice("Нельзя: день вне периода обучения, запрещён для группы или является праздником/нерабочим.");
       return;
     }
     const tDay = t.daySlots[day];
@@ -1277,33 +1554,19 @@ function App() {
       showNotice("Нельзя: преподаватель не может вести занятия в этот день.");
       return;
     }
-    if (slot < tDay.start || slot > tDay.end) {
+    const st = clampSlot(tDay.start, 0);
+    const en = clampSlot(tDay.end, 5);
+    if (slot < st || slot > en) {
       showNotice("Нельзя: пара вне разрешённого интервала преподавателя в этот день.");
       return;
     }
 
-    let targetWeek = "both";
-    if (s.repeat === "weekly") {
-      targetWeek = "both";
-    } else {
-      if (weekView === 0 || weekView === 1) {
-        targetWeek = weekView;
-      } else {
-        const occ0 = Object.values(assignments).some(a =>
-          a && !a.unplaced && a.day === day && a.slot === slot &&
-          (a.week === "both" || a.week === 0) &&
-          (sessions.find(x => x.id === a.id)?.groupId === s.groupId || sessions.find(x => x.id === a.id)?.teacherId === s.teacherId)
-        );
-        targetWeek = occ0 ? 1 : 0;
-      }
-    }
-
     setAssignments(prev => ({
       ...prev,
-      [sessionId]: { day, slot, week: targetWeek }
+      [sessionId]: { day, slot }
     }));
     setSelectedSessionId(null);
-    showNotice("Занятие перемещено. Проверьте метрики.");
+    showNotice("Занятие перемещено.");
   }
 
   function handleCellClick(day, slot) {
@@ -1319,7 +1582,7 @@ function App() {
       id: uid("g"),
       name: newGroup.name.trim(),
       allowedDays: [...newGroup.allowedDays],
-      maxPerDay: Number(newGroup.maxPerDay) || 4,
+      maxPerDay: Math.max(1, Math.min(6, Number(newGroup.maxPerDay) || 4)),
       startDate: newGroup.startDate || "2026-02-02",
       endDate: newGroup.endDate || "2026-05-31",
       customHolidays: newGroup.customHolidays || ""
@@ -1351,7 +1614,7 @@ function App() {
     const t = {
       id: uid("t"),
       name: newTeacher.name.trim(),
-      daySlots: newTeacher.daySlots.map(d => ({ ...d }))
+      daySlots: sanitizeDaySlots(newTeacher.daySlots)
     };
     setConfig(prev => ({ ...prev, teachers: [...prev.teachers, t] }));
     setNewTeacher({
@@ -1385,11 +1648,11 @@ function App() {
       id: uid("d"),
       groupId: newDisc.groupId,
       name: newDisc.name.trim(),
-      totalLectures: Number(newDisc.totalLectures) || 0,
-      totalSeminars: Number(newDisc.totalSeminars) || 0,
-      lecRate: Number(newDisc.lecRate) || 0,
+      totalLectures: Math.max(0, Number(newDisc.totalLectures) || 0),
+      totalSeminars: Math.max(0, Number(newDisc.totalSeminars) || 0),
+      lecRate: Math.max(0, Number(newDisc.lecRate) || 0),
       lecMode: newDisc.lecMode,
-      semRate: Number(newDisc.semRate) || 0,
+      semRate: Math.max(0, Number(newDisc.semRate) || 0),
       semMode: newDisc.semMode,
       lecTeacherId: newDisc.lecTeacherId,
       semTeacherId: newDisc.semTeacherId
@@ -1445,24 +1708,29 @@ function App() {
   }
 
   function handleExportWord() {
-    if (!Object.keys(assignments).length) {
+    if (!sessions.length || !Object.keys(assignments).length) {
       showNotice("Сначала постройте расписание.");
       return;
     }
-    const html = buildExportHtml(config, assignments, viewGroup, viewTeacher);
+    const html = buildExportHtml(
+      config, assignments, sessions, calendars,
+      viewGroup, viewTeacher, weekMode, weekMode === "single" ? selectedMonday : ""
+    );
     const blob = new Blob(["\ufeff", html], { type: "application/msword;charset=utf-8" });
     downloadBlob(blob, "raspisanie_vuza.doc");
     showNotice("Файл Word (.doc) сформирован.");
   }
 
   function handleExportPdf() {
-    if (!Object.keys(assignments).length) {
+    if (!sessions.length || !Object.keys(assignments).length) {
       showNotice("Сначала постройте расписание.");
       return;
     }
-    const html = buildExportHtml(config, assignments, viewGroup, viewTeacher);
+    const html = buildExportHtml(
+      config, assignments, sessions, calendars,
+      viewGroup, viewTeacher, weekMode, weekMode === "single" ? selectedMonday : ""
+    );
 
-    // Пробуем html2pdf (CDN) для прямой выгрузки PDF
     if (window.html2pdf) {
       const container = document.createElement("div");
       container.style.position = "fixed";
@@ -1503,43 +1771,37 @@ function App() {
     w.document.write(html);
     w.document.close();
     w.focus();
-    setTimeout(() => {
-      w.print();
-    }, 400);
+    setTimeout(() => w.print(), 400);
     showNotice("Открыто окно печати — выберите «Сохранить как PDF».");
   }
 
-  const hasSchedule = Object.keys(assignments).length > 0;
+  const hasSchedule = Object.keys(assignments).length > 0 && sessions.length > 0;
 
-  // Проверка недель для дисциплин
-  const weekFitWarnings = useMemo(() => {
-    const warns = [];
-    config.disciplines.forEach(d => {
-      const g = config.groups.find(x => x.id === d.groupId);
-      if (!g) return;
-      const cal = groupCalendars[g.id];
-      if (!cal || !cal.valid) return;
-      const studyWeeks = cal.studyWeeks;
-
-      if (d.lecMode !== "none" && d.lecRate > 0 && d.totalLectures > 0) {
-        const cap = d.lecMode === "weekly"
-          ? studyWeeks * d.lecRate
-          : Math.ceil(studyWeeks / 2) * d.lecRate;
-        if (d.totalLectures > cap) {
-          warns.push(`${g.name} / ${d.name}: лекций ${d.totalLectures}, а за ${studyWeeks} учебн. недель при текущем режиме помещается макс. ${cap}`);
-        }
-      }
-      if (d.semMode !== "none" && d.semRate > 0 && d.totalSeminars > 0) {
-        const cap = d.semMode === "weekly"
-          ? studyWeeks * d.semRate
-          : Math.ceil(studyWeeks / 2) * d.semRate;
-        if (d.totalSeminars > cap) {
-          warns.push(`${g.name} / ${d.name}: семинаров ${d.totalSeminars}, а помещается макс. ${cap}`);
-        }
-      }
-    });
-    return warns;
-  }, [config, groupCalendars]);
+  // Форматирование бейджа недель для сводного режима
+  function summaryWeekBadge(item) {
+    const list = item.sessions || [];
+    if (!list.length) return "";
+    if (viewGroup !== "all" && list.every(s => s.groupId === viewGroup)) {
+      const nums = Array.from(new Set(list.map(s => s.studyWeekIndex + 1))).sort((a, b) => a - b);
+      if (nums.length === 1) return `нед. ${nums[0]}`;
+      const consecutive = nums.every((n, i) => i === 0 || n === nums[i - 1] + 1);
+      if (consecutive) return `нед. ${nums[0]}–${nums[nums.length - 1]}`;
+      return `нед. ${nums.slice(0, 4).join(",")}${nums.length > 4 ? "…" : ""}`;
+    } else {
+      // по датам (для всех групп)
+      const dates = Array.from(new Set(list.map(s => {
+        const cal = calendars[s.groupId];
+        const sw = cal && cal.valid ? cal.studyWeeks[s.studyWeekIndex] : null;
+        if (!sw) return s.mondayISO;
+        const a = assignments[s.id];
+        const d = sw.days[a ? a.day : 0];
+        return d ? d.ru.slice(0, 5) : s.mondayISO;
+      }))).sort();
+      if (dates.length === 1) return dates[0];
+      if (dates.length === 2) return `${dates[0]}, ${dates[1]}`;
+      return `${dates[0]}–${dates[dates.length - 1]} (${dates.length})`;
+    }
+  }
 
   return (
     <div className="app">
@@ -1603,45 +1865,88 @@ function App() {
                   {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
               </label>
+
               <div className="tabs">
-                <button className={"tab" + (weekView === 0 ? " active" : "")} onClick={() => setWeekView(0)}>Неделя 1 (нечётная)</button>
-                <button className={"tab" + (weekView === 1 ? " active" : "")} onClick={() => setWeekView(1)}>Неделя 2 (чётная)</button>
-                <button className={"tab" + (weekView === "both" ? " active" : "")} onClick={() => setWeekView("both")}>Обе недели (сводно)</button>
+                <button
+                  className={"tab" + (weekMode === "single" ? " active" : "")}
+                  onClick={() => setWeekMode("single")}
+                >По неделям (календарь)</button>
+                <button
+                  className={"tab" + (weekMode === "summary" ? " active" : "")}
+                  onClick={() => setWeekMode("summary")}
+                >Сводно за период</button>
               </div>
+
+              {weekMode === "single" && availableWeeks.length > 0 && (
+                <div className="week-nav">
+                  <button
+                    className="act-btn"
+                    onClick={() => {
+                      if (currentWeekIndex > 0) setSelectedMonday(availableWeeks[currentWeekIndex - 1].mondayISO);
+                    }}
+                    disabled={currentWeekIndex <= 0}
+                  >◀</button>
+                  <select value={selectedMonday} onChange={e => setSelectedMonday(e.target.value)}>
+                    {availableWeeks.map(w => (
+                      <option key={w.mondayISO} value={w.mondayISO}>{w.label}</option>
+                    ))}
+                  </select>
+                  <button
+                    className="act-btn"
+                    onClick={() => {
+                      if (currentWeekIndex >= 0 && currentWeekIndex < availableWeeks.length - 1) {
+                        setSelectedMonday(availableWeeks[currentWeekIndex + 1].mondayISO);
+                      }
+                    }}
+                    disabled={currentWeekIndex < 0 || currentWeekIndex >= availableWeeks.length - 1}
+                  >▶</button>
+                </div>
+              )}
             </div>
 
-            {viewGroup !== "all" && groupCalendars[viewGroup] && groupCalendars[viewGroup].valid && (
+            {weekMode === "summary" && (
+              <div className="info-box" style={{ marginTop: 8 }}>
+                Сводный вид за весь период: под днями недели не выводится одна дата; в карточках занятий показаны недели или даты.
+                {viewGroup !== "all" && calendars[viewGroup] && calendars[viewGroup].valid && (
+                  <> Группа <b>{config.groups.find(g => g.id === viewGroup)?.name}</b>:
+                    период {formatDateRU(config.groups.find(g => g.id === viewGroup)?.startDate)} — {formatDateRU(config.groups.find(g => g.id === viewGroup)?.endDate)},
+                    учебных недель: {calendars[viewGroup].studyWeeks.length}.
+                  </>
+                )}
+              </div>
+            )}
+
+            {weekMode === "single" && viewGroup !== "all" && calendars[viewGroup] && calendars[viewGroup].valid && (
               <div className="info-box" style={{ marginTop: 8 }}>
                 <b>{config.groups.find(g => g.id === viewGroup)?.name}:</b>{" "}
                 период {formatDateRU(config.groups.find(g => g.id === viewGroup)?.startDate)} — {formatDateRU(config.groups.find(g => g.id === viewGroup)?.endDate)},
-                всего недель: {groupCalendars[viewGroup].totalWeeks}, учебных: {groupCalendars[viewGroup].studyWeeks}.
-                {groupCalendars[viewGroup].weekDates[0] && <> Неделя 1: {groupCalendars[viewGroup].weekDates[0].label}.</>}
-                {groupCalendars[viewGroup].weekDates[1] && <> Неделя 2: {groupCalendars[viewGroup].weekDates[1].label}.</>}
-                {groupCalendars[viewGroup].holidays.length > 0 && (
-                  <> Праздники в периоде: {groupCalendars[viewGroup].holidays.slice(0, 5).map(h => h.label + " (" + h.reason + ")").join(", ")}{groupCalendars[viewGroup].holidays.length > 5 ? "…" : ""}.</>
+                всего недель: {calendars[viewGroup].totalWeeks}, учебных: {calendars[viewGroup].studyWeeks.length}.
+                {calendars[viewGroup].holidays.length > 0 && (
+                  <> Праздники/нерабочие: {calendars[viewGroup].holidays.slice(0, 5).map(h => h.ru + " (" + h.reason + ")").join(", ")}
+                    {calendars[viewGroup].holidays.length > 5 ? "…" : ""}.</>
                 )}
               </div>
             )}
 
             {selectedSessionId && (
               <div className="warn-box" style={{ marginTop: 8, marginBottom: 0 }}>
-                Выбрано занятие для переноса. Кликните по нужной ячейке (день + пара).{" "}
+                Выбрано занятие для переноса (в пределах его недели). Кликните по нужной ячейке (день + пара).{" "}
                 <button className="act-btn" onClick={() => setSelectedSessionId(null)}>Отменить выбор</button>
               </div>
             )}
           </div>
 
-          {weekFitWarnings.length > 0 && (
+          {issues.length > 0 && (
             <div className="warn-box no-print">
-              <b>Проверка периодов и нагрузки:</b>
+              <b>Предупреждения по настройкам:</b>
               <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                {weekFitWarnings.slice(0, 6).map((w, i) => <li key={i}>{w}</li>)}
+                {issues.slice(0, 8).map((w, i) => <li key={i}>{w}</li>)}
               </ul>
             </div>
           )}
 
           <div className="stats-grid">
-            <div className="stat"><div className="val">{metrics.placed} / {metrics.totalSessions}</div><div className="lbl">Размещено занятий в цикле</div></div>
+            <div className="stat"><div className="val">{metrics.placed} / {metrics.totalSessions}</div><div className="lbl">Размещено занятий</div></div>
             <div className={"stat " + (metrics.hardConflicts === 0 ? "ok" : "bad")}>
               <div className="val">{metrics.hardConflicts}</div><div className="lbl">Жёстких конфликтов</div>
             </div>
@@ -1673,7 +1978,11 @@ function App() {
                   {DAYS.map((d, i) => (
                     <th key={d} className="tt-th-day">
                       {d}
-                      {dayDateLabels[i] && <span className="tt-th-day-date">{dayDateLabels[i]}</span>}
+                      {weekMode === "single" && dayDateLabels[i] && (
+                        <span className={"tt-th-day-date" + (dayDateLabels[i].includes("праздник") ? " tt-th-day-holiday" : "")}>
+                          {dayDateLabels[i]}
+                        </span>
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -1689,41 +1998,77 @@ function App() {
                       const items = cellMap[key] || [];
                       return (
                         <td key={dayName} className="tt-cell" onClick={() => handleCellClick(dIdx, sIdx)}>
-                          {items.map(({ session, assignment }) => {
-                            const hasConflict = metrics.conflictDetails.some(txt => txt.includes(session.groupName) || txt.includes(session.teacherName));
-                            const isSelected = selectedSessionId === session.id;
-                            const isLec = session.type === "lecture";
-                            return (
-                              <div
-                                key={session.id}
-                                className={"session-card " + (isLec ? "lecture " : "seminar ") + (isSelected ? "selected " : "") + (hasConflict ? "conflict" : "")}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedSessionId(isSelected ? null : session.id);
-                                }}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation();
-                                  setModalSession(session);
-                                }}
-                                title="Клик — выбрать для переноса; двойной клик — подробности"
-                              >
-                                <div className="sc-title">
-                                  <span className={"badge " + (isLec ? "badge-lec" : "badge-sem")}>{isLec ? "Л" : "С"}</span>
-                                  {assignment.week === "both" ? (
-                                    <span className="badge badge-week">кажд.</span>
-                                  ) : assignment.week === 0 ? (
-                                    <span className="badge badge-w1">1н</span>
-                                  ) : (
-                                    <span className="badge badge-w2">2н</span>
-                                  )}
-                                  {session.disciplineName}
+                          {weekMode === "single" ? (
+                            items.map(({ session, assignment }) => {
+                              const hasConflict = metrics.conflictDetails.some(txt =>
+                                txt.includes(session.groupName) || txt.includes(session.teacherName)
+                              );
+                              const isSelected = selectedSessionId === session.id;
+                              const isLec = session.type === "lecture";
+                              return (
+                                <div
+                                  key={session.id}
+                                  className={"session-card " + (isLec ? "lecture " : "seminar ") + (isSelected ? "selected " : "") + (hasConflict ? "conflict" : "")}
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    setSelectedSessionId(isSelected ? null : session.id);
+                                  }}
+                                  onDoubleClick={e => {
+                                    e.stopPropagation();
+                                    setModalSession(session);
+                                  }}
+                                  title="Клик — выбрать для переноса; двойной клик — подробности"
+                                >
+                                  <div className="sc-title">
+                                    <span className={"badge " + (isLec ? "badge-lec" : "badge-sem")}>{isLec ? "Л" : "С"}</span>
+                                    {session.disciplineName}
+                                  </div>
+                                  <div className="sc-sub">
+                                    {viewGroup === "all" ? session.groupName + " · " : ""}{session.teacherName}
+                                  </div>
                                 </div>
-                                <div className="sc-sub">
-                                  {viewGroup === "all" ? session.groupName + " · " : ""}{session.teacherName}
+                              );
+                            })
+                          ) : (
+                            items.map((item, idx) => {
+                              const isLec = item.sessionType === "lecture";
+                              const hasConflict = metrics.conflictDetails.some(txt =>
+                                txt.includes(item.groupName) || txt.includes(item.teacherName)
+                              );
+                              const single = item.sessions.length === 1;
+                              const isSelected = single && selectedSessionId === item.sessions[0].id;
+                              const badgeText = summaryWeekBadge(item);
+                              return (
+                                <div
+                                  key={idx}
+                                  className={"session-card " + (isLec ? "lecture " : "seminar ") + (isSelected ? "selected " : "") + (hasConflict ? "conflict " : "")}
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    if (single) {
+                                      setSelectedSessionId(isSelected ? null : item.sessions[0].id);
+                                    } else {
+                                      setSummaryModal(item);
+                                    }
+                                  }}
+                                  onDoubleClick={e => {
+                                    e.stopPropagation();
+                                    setSummaryModal(item);
+                                  }}
+                                  title={single ? "Клик — выбрать для переноса; двойной клик — подробности" : "Клик — список недель и детали"}
+                                >
+                                  <div className="sc-title">
+                                    <span className={"badge " + (isLec ? "badge-lec" : "badge-sem")}>{isLec ? "Л" : "С"}</span>
+                                    <span className="badge badge-week">{badgeText}</span>
+                                    {item.disciplineName}
+                                  </div>
+                                  <div className="sc-sub">
+                                    {viewGroup === "all" ? item.groupName + " · " : ""}{item.teacherName}
+                                    {!single ? ` · ${item.sessions.length} зан.` : ""}
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })}
+                              );
+                            })
+                          )}
                         </td>
                       );
                     })}
@@ -1733,11 +2078,21 @@ function App() {
             </table>
           </div>
 
-          {!hasSchedule && !solving && (
+          {sessions.length === 0 && (
+            <div className="card" style={{ textAlign: "center", marginTop: 12 }}>
+              <h3>Нет занятий для расписания</h3>
+              <div className="muted" style={{ marginBottom: 10 }}>
+                На вкладке «Дисциплины» укажите «Всего лекций/семинаров» больше 0, выберите преподавателей и режим (каждую неделю / раз в 2 недели).
+              </div>
+              <button className="act-btn" onClick={() => setTab("disciplines")}>Перейти к дисциплинам</button>
+            </div>
+          )}
+
+          {sessions.length > 0 && !hasSchedule && !solving && (
             <div className="card" style={{ textAlign: "center", marginTop: 12 }}>
               <h3>Расписание ещё не построено</h3>
               <div className="muted" style={{ marginBottom: 10 }}>
-                Проверьте группы, преподавателей и дисциплины, затем нажмите «Построить».
+                Нажмите «⚡ Построить оптимальное расписание».
               </div>
               <button className="btn primary" onClick={handleGenerate}>⚡ Построить оптимальное расписание</button>
             </div>
@@ -1747,7 +2102,8 @@ function App() {
             <div className="card no-print" style={{ marginTop: 12 }}>
               <h3>Детализация окон у студентов</h3>
               <div className="muted" style={{ lineHeight: 1.6 }}>
-                {metrics.studentWindowDetails.join(" · ")}
+                {metrics.studentWindowDetails.slice(0, 25).join(" · ")}
+                {metrics.studentWindowDetails.length > 25 ? " …" : ""}
               </div>
             </div>
           )}
@@ -1790,17 +2146,19 @@ function App() {
             <h3>Группы ({config.groups.length})</h3>
             <div className="item-list">
               {config.groups.map(g => {
-                const cal = groupCalendars[g.id];
+                const cal = calendars[g.id];
                 return (
                   <div className="item-card" key={g.id}>
                     <div className="item-head">
                       <div>
                         <div className="item-title">{g.name}</div>
-                        {cal && cal.valid && (
+                        {cal && cal.valid ? (
                           <div className="item-meta">
-                            Период: {formatDateRU(g.startDate)} — {formatDateRU(g.endDate)} · недель: {cal.totalWeeks}, учебных: {cal.studyWeeks}
+                            Период: {formatDateRU(g.startDate)} — {formatDateRU(g.endDate)} · недель: {cal.totalWeeks}, учебных: {cal.studyWeeks.length}
                             {cal.holidays.length > 0 ? ` · праздников/нерабочих: ${cal.holidays.length}` : ""}
                           </div>
+                        ) : (
+                          <div className="item-meta" style={{ color: "#ff7b72" }}>{cal ? cal.message : "Некорректный период"}</div>
                         )}
                       </div>
                       <button className="act-btn danger" onClick={() => removeGroup(g.id)}>Удалить</button>
@@ -1810,7 +2168,7 @@ function App() {
                         <input value={g.name} onChange={e => updateGroup(g.id, { name: e.target.value })} />
                       </label>
                       <label className="field">Макс. пар в день
-                        <input type="number" min="1" max="6" value={g.maxPerDay} onChange={e => updateGroup(g.id, { maxPerDay: Number(e.target.value) || 1 })} />
+                        <input type="number" min="1" max="6" value={g.maxPerDay} onChange={e => updateGroup(g.id, { maxPerDay: Math.max(1, Math.min(6, Number(e.target.value) || 1)) })} />
                       </label>
                       <label className="field">Начало курса
                         <input type="date" value={g.startDate} onChange={e => updateGroup(g.id, { startDate: e.target.value })} />
@@ -1872,7 +2230,7 @@ function App() {
                   </label>
                   <TeacherDaySlotsEditor
                     daySlots={t.daySlots}
-                    onChange={ds => updateTeacher(t.id, { daySlots: ds })}
+                    onChange={ds => updateTeacher(t.id, { daySlots: sanitizeDaySlots(ds) })}
                   />
                 </div>
               ))}
@@ -1906,9 +2264,9 @@ function App() {
 
               <div className="two-col" style={{ marginTop: 8 }}>
                 <div className="item-card">
-                  <div className="item-title" style={{ marginBottom: 6 }}>Лекции в расписании</div>
+                  <div className="item-title" style={{ marginBottom: 6 }}>Лекции</div>
                   <div className="form-grid">
-                    <label className="field">Кол-во в неделю / цикл
+                    <label className="field">В неделю (0 = авто 1)
                       <input type="number" min="0" max="6" value={newDisc.lecRate} onChange={e => setNewDisc({ ...newDisc, lecRate: e.target.value })} />
                     </label>
                     <label className="field">Периодичность
@@ -1928,9 +2286,9 @@ function App() {
                 </div>
 
                 <div className="item-card">
-                  <div className="item-title" style={{ marginBottom: 6 }}>Семинары в расписании</div>
+                  <div className="item-title" style={{ marginBottom: 6 }}>Семинары</div>
                   <div className="form-grid">
-                    <label className="field">Кол-во в неделю / цикл
+                    <label className="field">В неделю (0 = авто 1)
                       <input type="number" min="0" max="6" value={newDisc.semRate} onChange={e => setNewDisc({ ...newDisc, semRate: e.target.value })} />
                     </label>
                     <label className="field">Периодичность
@@ -1963,6 +2321,9 @@ function App() {
                 const grp = config.groups.find(g => g.id === d.groupId);
                 const lt = config.teachers.find(t => t.id === d.lecTeacherId);
                 const st = config.teachers.find(t => t.id === d.semTeacherId);
+                const cal = grp ? calendars[grp.id] : null;
+                const needLecTeacher = d.totalLectures > 0 && d.lecMode !== "none" && !d.lecTeacherId;
+                const needSemTeacher = d.totalSeminars > 0 && d.semMode !== "none" && !d.semTeacherId;
                 return (
                   <div className="item-card" key={d.id}>
                     <div className="item-head">
@@ -1970,10 +2331,17 @@ function App() {
                         <div className="item-title">{d.name}</div>
                         <div className="item-meta">
                           Группа: <b>{grp ? grp.name : "—"}</b> · Лекции: {d.totalLectures} · Семинары: {d.totalSeminars}
+                          {cal && cal.valid ? ` · Учебных недель: ${cal.studyWeeks.length}` : ""}
                         </div>
                         <div className="item-meta">
                           Лектор: {lt ? lt.name : "—"} · Семинарист: {st ? st.name : "—"}
                         </div>
+                        {(needLecTeacher || needSemTeacher) && (
+                          <div className="item-meta" style={{ color: "#e3b341" }}>
+                            {needLecTeacher ? "Не выбран преподаватель лекций. " : ""}
+                            {needSemTeacher ? "Не выбран преподаватель семинаров." : ""}
+                          </div>
+                        )}
                       </div>
                       <button className="act-btn danger" onClick={() => removeDiscipline(d.id)}>Удалить</button>
                     </div>
@@ -1988,13 +2356,13 @@ function App() {
                         <input value={d.name} onChange={e => updateDiscipline(d.id, { name: e.target.value })} />
                       </label>
                       <label className="field">Всего лекций
-                        <input type="number" value={d.totalLectures} onChange={e => updateDiscipline(d.id, { totalLectures: Number(e.target.value) || 0 })} />
+                        <input type="number" value={d.totalLectures} onChange={e => updateDiscipline(d.id, { totalLectures: Math.max(0, Number(e.target.value) || 0) })} />
                       </label>
                       <label className="field">Всего семинаров
-                        <input type="number" value={d.totalSeminars} onChange={e => updateDiscipline(d.id, { totalSeminars: Number(e.target.value) || 0 })} />
+                        <input type="number" value={d.totalSeminars} onChange={e => updateDiscipline(d.id, { totalSeminars: Math.max(0, Number(e.target.value) || 0) })} />
                       </label>
-                      <label className="field">Лекц. в цикл
-                        <input type="number" min="0" max="6" value={d.lecRate} onChange={e => updateDiscipline(d.id, { lecRate: Number(e.target.value) || 0 })} />
+                      <label className="field">Лекц. в неделю (0 = авто 1)
+                        <input type="number" min="0" max="6" value={d.lecRate} onChange={e => updateDiscipline(d.id, { lecRate: Math.max(0, Number(e.target.value) || 0) })} />
                       </label>
                       <label className="field">Режим лекций
                         <select value={d.lecMode} onChange={e => updateDiscipline(d.id, { lecMode: e.target.value })}>
@@ -2009,8 +2377,8 @@ function App() {
                           {config.teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                       </label>
-                      <label className="field">Семин. в цикл
-                        <input type="number" min="0" max="6" value={d.semRate} onChange={e => updateDiscipline(d.id, { semRate: Number(e.target.value) || 0 })} />
+                      <label className="field">Семин. в неделю (0 = авто 1)
+                        <input type="number" min="0" max="6" value={d.semRate} onChange={e => updateDiscipline(d.id, { semRate: Math.max(0, Number(e.target.value) || 0) })} />
                       </label>
                       <label className="field">Режим семинаров
                         <select value={d.semMode} onChange={e => updateDiscipline(d.id, { semMode: e.target.value })}>
@@ -2050,7 +2418,7 @@ function App() {
             <button className="act-btn danger" onClick={resetDemo}>🔄 Сбросить к демо-данным</button>
           </div>
           <div className="muted" style={{ marginTop: 12 }}>
-            Занятий в цикле: <b>{sessions.length}</b> · размещено: <b>{metrics.placed}</b> · окон студентов: <b>{metrics.studentWindows}</b> · окон преподавателей: <b>{metrics.teacherWindows}</b>
+            Занятий всего (по всем неделям): <b>{sessions.length}</b> · размещено: <b>{metrics.placed}</b> · окон студентов: <b>{metrics.studentWindows}</b> · окон преподавателей: <b>{metrics.teacherWindows}</b>
           </div>
         </div>
       )}
@@ -2066,10 +2434,65 @@ function App() {
               <div><b>Тип:</b> {modalSession.type === "lecture" ? "Лекция" : "Семинар"}</div>
               <div><b>Группа:</b> {modalSession.groupName}</div>
               <div><b>Преподаватель:</b> {modalSession.teacherName}</div>
-              <div><b>Периодичность:</b> {modalSession.repeat === "weekly" ? "Каждую неделю" : "Раз в две недели"}</div>
+              <div><b>Неделя:</b> Неделя {modalSession.studyWeekIndex + 1} ({modalSession.weekLabel})</div>
+              <div><b>Дата (день недели):</b> {
+                (() => {
+                  const cal = calendars[modalSession.groupId];
+                  const sw = cal && cal.valid ? cal.studyWeeks[modalSession.studyWeekIndex] : null;
+                  const a = assignments[modalSession.id];
+                  if (sw && a && sw.days[a.day]) return `${sw.days[a.day].ru} (${DAYS[a.day]}, ${SLOTS[a.slot].label})`;
+                  return "—";
+                })()
+              }</div>
               <div><b>Всего по дисциплине:</b> {modalSession.totalCount} зан.</div>
               <div style={{ marginTop: 10 }}>
                 <button className="act-btn primary" onClick={() => setModalSession(null)}>Закрыть</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {summaryModal && (
+        <div className="modal-bg" onClick={() => setSummaryModal(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>{summaryModal.disciplineName} ({summaryModal.sessionType === "lecture" ? "лекции" : "семинары"})</h2>
+              <button className="modal-close" onClick={() => setSummaryModal(null)}>×</button>
+            </div>
+            <div className="modal-body">
+              <div style={{ marginBottom: 8 }}>
+                <b>Группа:</b> {summaryModal.groupName} · <b>Преподаватель:</b> {summaryModal.teacherName} · всего занятий: {summaryModal.sessions.length}
+              </div>
+              <div className="item-list">
+                {summaryModal.sessions.map((s, idx) => {
+                  const a = summaryModal.assignments[idx];
+                  const cal = calendars[s.groupId];
+                  const sw = cal && cal.valid ? cal.studyWeeks[s.studyWeekIndex] : null;
+                  const dayInfo = sw && a ? sw.days[a.day] : null;
+                  return (
+                    <div key={s.id} className="item-card" style={{ padding: 8 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <div>
+                          <b>Неделя {s.studyWeekIndex + 1} ({sw ? sw.rangeLabel : s.mondayISO})</b>
+                          <div className="muted">
+                            {dayInfo ? `${dayInfo.ru} · ${DAYS[a.day]} · ${SLOTS[a.slot].label} (${SLOTS[a.slot].time})` : "—"}
+                          </div>
+                        </div>
+                        <button className="act-btn" onClick={() => {
+                          setViewGroup(s.groupId);
+                          setViewTeacher("all");
+                          setWeekMode("single");
+                          setSelectedMonday(s.mondayISO);
+                          setSummaryModal(null);
+                        }}>Показать неделю</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <button className="act-btn primary" onClick={() => setSummaryModal(null)}>Закрыть</button>
               </div>
             </div>
           </div>
